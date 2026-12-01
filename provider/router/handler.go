@@ -88,7 +88,19 @@ func HandleRequests() *gin.Engine {
 	deviceGroup.POST("/reset", ResetDevice)
 	deviceGroup.POST("/killApp", KillApp)
 	deviceGroup.POST("/installStoredApp", InstallStoredApp)
-	deviceAppiumPluginGroup := deviceGroup.Group("/appium-plugin")
+
+	return r
+}
+
+// HandleLocalRequests builds the router served on the provider's loopback-only
+// listener. It carries just what processes on the provider host itself call: the
+// callbacks of the GADS Appium plugin running inside each device's Appium server.
+// Everything the hub calls is served through the tunnel by HandleRequests.
+func HandleLocalRequests() *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Recovery())
+
+	deviceAppiumPluginGroup := r.Group("/device/:udid/appium-plugin")
 	deviceAppiumPluginGroup.POST("/log", AppiumPluginLog)
 	deviceAppiumPluginGroup.POST("/register", AppiumPluginRegister)
 	deviceAppiumPluginGroup.POST("/session/add/:session_id", AppiumPluginAddSession)

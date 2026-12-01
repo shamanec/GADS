@@ -28,7 +28,6 @@ type LocalHubDevice struct {
 	Mu     sync.RWMutex    `json:"-" bson:"-"` // protects this device's fields
 	Device models.DBDevice `json:"info"`
 	// Runtime fields synced from provider
-	Host                     string `json:"host"`
 	Connected                bool   `json:"connected"`
 	ProviderState            string `json:"provider_state"`
 	LastUpdatedTimestamp     int64  `json:"last_updated_timestamp"`

@@ -20,6 +20,21 @@ http {
             proxy_set_header Connection "Upgrade";
         }
 
+	# Provider tunnels - long-lived WebSocket connections the providers open to the hub.
+	# Everything the hub sends to a provider (device control, Appium, video) travels through them.
+	location /provider-tunnel {
+            proxy_pass http://192.168.1.28:10000/provider-tunnel;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "Upgrade";
+            # Pass the data through as it arrives - buffering would delay control and video traffic
+            proxy_buffering off;
+            proxy_request_buffering off;
+            # A tunnel exchanges keep-alive pings every 10 seconds, so these are only a safety net
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
+        }
+
 	location /static/ {
             proxy_pass http://192.168.1.28:10000/static/;
             proxy_set_header X-Real-IP $remote_addr;

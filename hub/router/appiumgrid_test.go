@@ -35,8 +35,8 @@ func newGridSessionDevice(udid string, sessionID string, providerHost string) (*
 			OS:          "android",
 			OSVersion:   "14.0.0",
 			WorkspaceID: "ws1",
+			Provider:    fakeProviderFor(providerHost),
 		},
-		Host:                     providerHost,
 		Connected:                true,
 		ProviderState:            "live",
 		LastUpdatedTimestamp:     time.Now().UnixMilli(),
@@ -620,6 +620,9 @@ func TestEnrichSessionResponse(t *testing.T) {
 	}
 
 	newEnrichmentDevice := func(udid string, providerHost string) (*devices.LocalHubDevice, func()) {
+		// The enrichment assertions expect this exact provider name, so its tunnel is
+		// pointed at the fake provider of the current subtest
+		connectFakeProvider("provider1", providerHost)
 		device := &devices.LocalHubDevice{
 			Device: models.DBDevice{
 				UDID:        udid,
@@ -629,7 +632,6 @@ func TestEnrichSessionResponse(t *testing.T) {
 				Name:        "Enrichment Phone",
 				Provider:    "provider1",
 			},
-			Host:                     providerHost,
 			Connected:                true,
 			ProviderState:            "live",
 			LastUpdatedTimestamp:     time.Now().UnixMilli(),
@@ -744,8 +746,8 @@ func TestGridCreateSessionStampsIdentityAtClaimTime(t *testing.T) {
 				OS:          "android",
 				OSVersion:   "14.0.0",
 				WorkspaceID: "ws1",
+				Provider:    fakeProviderFor(providerHost),
 			},
-			Host:                     providerHost,
 			Connected:                true,
 			ProviderState:            "live",
 			LastUpdatedTimestamp:     time.Now().UnixMilli(),
@@ -845,8 +847,8 @@ func TestGridSessionLifecycleFlow(t *testing.T) {
 			OS:          "android",
 			OSVersion:   "14.0.0",
 			WorkspaceID: "ws1",
+			Provider:    fakeProviderFor(strings.TrimPrefix(fakeProvider.URL, "http://")),
 		},
-		Host:                     strings.TrimPrefix(fakeProvider.URL, "http://"),
 		Connected:                true,
 		ProviderState:            "live",
 		LastUpdatedTimestamp:     time.Now().UnixMilli(),

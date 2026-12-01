@@ -32,6 +32,11 @@ func postProviderUpdate(t *testing.T, payload models.ProviderData) {
 	touchProviderLastUpdated = func(string) error { return nil }
 	defer func() { touchProviderLastUpdated = originalTouch }()
 
+	// Devices only count as connected while their provider's tunnel is up
+	originalReachable := providerReachable
+	providerReachable = func(string) bool { return true }
+	defer func() { providerReachable = originalReachable }()
+
 	router := gin.New()
 	// Stand in for ProviderAuthMiddleware: the request comes from the provider named in the payload
 	router.Use(func(c *gin.Context) {
@@ -54,7 +59,6 @@ func TestProviderUpdateEphemeralDevices(t *testing.T) {
 	ephemeralSync := func() models.ProviderDeviceSync {
 		return models.ProviderDeviceSync{
 			UDID:          emulatorUdid,
-			Host:          "192.168.1.5:10001",
 			Connected:     true,
 			ProviderState: "live",
 			Ephemeral:     true,
@@ -86,7 +90,6 @@ func TestProviderUpdateEphemeralDevices(t *testing.T) {
 		assert.True(t, hubDevice.Ephemeral)
 		assert.True(t, hubDevice.Connected)
 		assert.Equal(t, "live", hubDevice.ProviderState)
-		assert.Equal(t, "192.168.1.5:10001", hubDevice.Host)
 		assert.Equal(t, "Pixel_8_API_35", hubDevice.Device.Name)
 		assert.Equal(t, "emulator", hubDevice.Device.DeviceType)
 		assert.Equal(t, "default-workspace-id", hubDevice.Device.WorkspaceID)

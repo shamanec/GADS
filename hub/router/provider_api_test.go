@@ -25,14 +25,26 @@ import (
 	"GADS/hub/devices"
 )
 
-// sendProviderUpdateAs posts a provider update as if it was authenticated by the given provider.
+// sendProviderUpdateAs posts a provider update as if it was authenticated by the
+// given provider, whose tunnel to the hub is up.
 func sendProviderUpdateAs(t *testing.T, authenticatedNickname string, payload models.ProviderData) *httptest.ResponseRecorder {
+	t.Helper()
+	return sendProviderUpdate(t, authenticatedNickname, true, payload)
+}
+
+// sendProviderUpdate posts a provider update as if it was authenticated by the given
+// provider. tunnelUp tells whether the hub can currently reach that provider.
+func sendProviderUpdate(t *testing.T, authenticatedNickname string, tunnelUp bool, payload models.ProviderData) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	originalTouch := touchProviderLastUpdated
 	touchProviderLastUpdated = func(string) error { return nil }
 	defer func() { touchProviderLastUpdated = originalTouch }()
+
+	originalReachable := providerReachable
+	providerReachable = func(string) bool { return tunnelUp }
+	defer func() { providerReachable = originalReachable }()
 
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
@@ -82,6 +94,38 @@ func TestProviderUpdateOnlyTouchesOwnDevices(t *testing.T) {
 		assert.True(t, hubDevice.Connected)
 		assert.Equal(t, "live", hubDevice.ProviderState)
 	})
+}
+
+func TestProviderUpdateWithoutTunnelMarksDevicesDisconnected(t *testing.T) {
+	const deviceUdid = "device-behind-lost-tunnel"
+
+	hubDevice := &devices.LocalHubDevice{
+		Device:              models.DBDevice{UDID: deviceUdid, Provider: "provider-a"},
+		Connected:           true,
+		ProviderState:       "live",
+		IsRunningAutomation: true,
+		SessionID:           "session-on-lost-provider",
+	}
+	devices.HubDeviceStore.Set(deviceUdid, hubDevice)
+	defer devices.HubDeviceStore.Delete(deviceUdid)
+
+	// The provider is alive and still reports the device as connected, but the hub
+	// has no tunnel to it - nothing could be done with the device
+	sendProviderUpdate(t, "provider-a", false, models.ProviderData{
+		ProviderData: models.Provider{Nickname: "provider-a"},
+		DeviceData:   []models.ProviderDeviceSync{{UDID: deviceUdid, Connected: true, ProviderState: "live"}},
+	})
+
+	assert.False(t, hubDevice.Connected)
+	assert.False(t, hubDevice.IsAvailableForAutomation, "an unreachable device must not be handed out for automation")
+	assert.False(t, hubDevice.IsRunningAutomation, "its automation session cannot continue and is released")
+
+	// Once the tunnel is back the next update brings the device online again
+	sendProviderUpdate(t, "provider-a", true, models.ProviderData{
+		ProviderData: models.Provider{Nickname: "provider-a"},
+		DeviceData:   []models.ProviderDeviceSync{{UDID: deviceUdid, Connected: true, ProviderState: "live"}},
+	})
+	assert.True(t, hubDevice.Connected)
 }
 
 func TestProviderUpdateEphemeralDeviceIsOwnedBySender(t *testing.T) {

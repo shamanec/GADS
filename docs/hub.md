@@ -4,7 +4,7 @@ Unless you are building from source, running the hub does not require any additi
 
 ## IMPORTANT
 
-This is only hub/UI, to actually have devices available you need to have at least one [**provider**](./provider.md) instance running on the same host (or another host on the same network) that will actually set up and provision devices.  
+This is only hub/UI, to actually have devices available you need to have at least one [**provider**](./provider.md) instance running on the same host or on any other host that can reach the hub address - it does not have to be on the same network, because providers connect to the hub and not the other way around. The provider is what actually sets up and provisions devices.  
 Follow the setup steps to create and run a provider instance.  
 You can have multiple provider instances on different hosts providing devices.
 

@@ -11,8 +11,10 @@ package router
 
 import (
 	"GADS/common/db"
+	commontunnel "GADS/common/tunnel"
 	"GADS/hub/auth"
 	"GADS/hub/devices"
+	"GADS/hub/tunnel"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -26,7 +28,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// proxyTransport is the transport of every request the hub makes to a provider.
+// The hub never dials a provider over the network - each connection is opened
+// through the tunnel the provider itself established to the hub, addressed by the
+// host tunnel.HostFor produces.
 var proxyTransport = &http.Transport{
+	DialContext:         tunnel.Providers.DialContext,
 	MaxIdleConnsPerHost: 10,
 	DisableCompression:  true,
 	IdleConnTimeout:     60 * time.Second,
@@ -124,7 +131,8 @@ func DeviceProxyHandler(c *gin.Context) {
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "http"
 			device.Mu.RLock()
-			req.URL.Host = device.Host
+			// Video streams travel through the provider's stream tunnel, everything else through the control one
+			req.URL.Host = tunnel.HostFor(device.Device.Provider, commontunnel.ClassForPath(path))
 			device.Mu.RUnlock()
 			req.URL.Path = "/device/" + udid + path
 		},
@@ -185,19 +193,13 @@ func authorizeStoredAppInstall(c *gin.Context) error {
 func ProviderProxyHandler(c *gin.Context) {
 	path := c.Param("path")
 	name := c.Param("name")
-	providerAddress := ""
 
-	providers, _ := db.GlobalMongoStore.GetAllProviders()
-	for _, provider := range providers {
-		if provider.Nickname == name {
-			providerAddress = fmt.Sprintf("%s:%v", provider.HostAddress, provider.Port)
-		}
-	}
-
-	if providerAddress == "" {
+	provider, err := db.GlobalMongoStore.GetProvider(name)
+	if err != nil || provider.Nickname == "" {
 		c.JSON(http.StatusNotFound, fmt.Sprintf("Provider with name `%s` does not exist", name))
 		return
 	}
+	providerAddress := tunnel.HostFor(provider.Nickname, commontunnel.ClassControl)
 
 	// Create a new ReverseProxy instance that will forward the requests
 	// Update its scheme, host and path in the Director

@@ -17,6 +17,7 @@ import (
 	"GADS/hub/config"
 	"GADS/hub/devices"
 	"GADS/hub/signing"
+	"GADS/hub/tunnel"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -288,6 +289,9 @@ func DeleteUser(c *gin.Context) {
 // @Router       /admin/providers [get]
 func GetProviders(c *gin.Context) {
 	providers, _ := db.GlobalMongoStore.GetAllProviders()
+	for providerIndex := range providers {
+		providers[providerIndex].Connected = tunnel.Providers.Connected(providers[providerIndex].Nickname)
+	}
 
 	api.OK(c, "", providers)
 }
@@ -345,14 +349,6 @@ func AddProvider(c *gin.Context) {
 		api.BadRequest(c, "Missing or invalid OS")
 		return
 	}
-	if provider.HostAddress == "" {
-		api.BadRequest(c, "Missing or invalid host address")
-		return
-	}
-	if provider.Port == 0 {
-		api.BadRequest(c, "Missing or invalid port")
-		return
-	}
 
 	provider.RegularizeProviderState()
 
@@ -399,14 +395,6 @@ func UpdateProvider(c *gin.Context) {
 	}
 	if provider.OS == "" {
 		api.BadRequest(c, "missing `os` field")
-		return
-	}
-	if provider.HostAddress == "" {
-		api.BadRequest(c, "missing `host_address` field")
-		return
-	}
-	if provider.Port == 0 {
-		api.BadRequest(c, "missing `port` field")
 		return
 	}
 
@@ -1519,9 +1507,6 @@ func syncDeviceFields(target *devices.LocalHubDevice, source *models.ProviderDev
 	if target.ProviderState != source.ProviderState {
 		target.ProviderState = source.ProviderState
 	}
-	if target.Host != source.Host {
-		target.Host = source.Host
-	}
 
 	// Appium session truth from the provider - older providers do not report it
 	// (marker false), in which case the hub keeps its own tracking only
@@ -1568,8 +1553,17 @@ func ProviderUpdate(c *gin.Context) {
 		slog.Warn(fmt.Sprintf("Failed to update last seen timestamp of provider `%s` - %s", providerNickname, err))
 	}
 
+	// The hub reaches a device only through its provider's tunnel. Updates arrive over
+	// a separate connection, so a provider can keep reporting devices as connected while
+	// its tunnel is down - such devices cannot be controlled or automated and are
+	// treated as disconnected until the tunnel is back.
+	providerIsReachable := providerReachable(providerNickname)
+
 	for i := range providerDeviceData.DeviceData {
 		providerDevice := &providerDeviceData.DeviceData[i]
+		if !providerIsReachable {
+			providerDevice.Connected = false
+		}
 		// An ephemeral device is described entirely by the payload, so pin its
 		// owner to the authenticated provider before it reaches the store
 		if providerDevice.EphemeralDevice != nil {
@@ -1603,7 +1597,6 @@ func ProviderUpdate(c *gin.Context) {
 		if !providerDevice.Connected {
 			hubDevice.Connected = false
 			hubDevice.ProviderState = providerDevice.ProviderState
-			hubDevice.Host = providerDevice.Host
 			hubDevice.ReleaseFromAutomation()
 			// A disconnected device must not be handed out for automation even though
 			// ReleaseFromAutomation marks devices available by default

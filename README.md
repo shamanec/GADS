@@ -135,7 +135,8 @@ GADS, including both open source and obfuscated proprietary components, is freel
 > Before getting started, make sure you have the following:
 >
 > - A **MongoDB** instance (v6.0 recommended)
-> - Network connectivity between Hub, Providers, and Selenium Grid, and between the Hub and MongoDB (Providers do not connect to MongoDB)
+> - Providers that can reach the Hub address - they connect to the Hub, so they can be on another network or behind NAT and need no open inbound ports
+> - Network connectivity between the Hub and MongoDB (Providers do not connect to MongoDB)
 >
 > ---
 

@@ -10,6 +10,7 @@
 package router
 
 import (
+	commontunnel "GADS/common/tunnel"
 	"GADS/hub/auth"
 	"GADS/hub/config"
 	"fmt"
@@ -111,6 +112,7 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 	// Endpoints called by provider instances - authenticated with the provider
 	// secret regardless of whether user authentication is enabled
 	providerGroup := r.Group("/", auth.ProviderAuthMiddleware())
+	providerGroup.GET(commontunnel.EndpointPath, ProviderTunnelHandler)
 	providerGroup.POST("/provider-update", ProviderUpdate)
 	providerGroup.GET("/provider-api/config", GetProviderBootstrap)
 	providerGroup.POST("/provider-api/devices/:udid/screen-size", ProviderUpdateDeviceScreenSize)

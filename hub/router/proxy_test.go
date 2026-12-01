@@ -33,7 +33,6 @@ func TestDeviceProxyHandler(t *testing.T) {
 			Device: models.DBDevice{
 				UDID: udid,
 			},
-			Host:      "localhost:8080",
 			Available: true,
 		})
 
@@ -47,7 +46,7 @@ func TestDeviceProxyHandler(t *testing.T) {
 		// Execute request
 		router.ServeHTTP(w, req)
 
-		// Note: This will fail because there's no actual server at localhost:8080
+		// Note: This will fail because the device's provider has no tunnel to the hub
 		// but we're testing that it doesn't return 422 (passes availability check)
 		assert.NotEqual(t, http.StatusUnprocessableEntity, w.Code)
 
@@ -62,7 +61,6 @@ func TestDeviceProxyHandler(t *testing.T) {
 			Device: models.DBDevice{
 				UDID: udid,
 			},
-			Host:      "localhost:8080",
 			Available: false,
 		})
 
@@ -118,7 +116,6 @@ func TestDeviceProxyHandler(t *testing.T) {
 			Device: models.DBDevice{
 				UDID: udid,
 			},
-			Host:      "localhost:8080",
 			Available: true,
 			InUseBy:   "another-user",
 			InUseTS:   currentTime, // Use current time to simulate active session

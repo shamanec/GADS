@@ -46,8 +46,6 @@ type PlatformDevice interface {
 	SetProviderState(state string)
 	IsConnected() bool
 	SetConnected(connected bool)
-	GetHost() string
-	SetHost(host string)
 
 	// Hub sync - builds the lightweight update sent to the hub each second
 	ToSyncUpdate() models.ProviderDeviceSync

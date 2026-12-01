@@ -17,6 +17,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,6 +34,22 @@ var (
 	bootstrapMutex sync.RWMutex
 	bootstrap      models.ProviderBootstrap
 )
+
+// localAPIURL is the base URL of the provider's loopback-only HTTP listener
+var localAPIURL atomic.Value
+
+// SetLocalAPIURL records where the provider's loopback-only HTTP listener is
+// reachable. It is set once at startup, before any device is set up.
+func SetLocalAPIURL(baseURL string) {
+	localAPIURL.Store(baseURL)
+}
+
+// LocalAPIURL returns the base URL processes on the provider host use to call the
+// provider, e.g. `http://127.0.0.1:53211`. The port is picked by the OS at startup.
+func LocalAPIURL() string {
+	baseURL, _ := localAPIURL.Load().(string)
+	return baseURL
+}
 
 // SetupConfig fetches the provider configuration from the hub and prepares ProviderConfig.
 func SetupConfig(nickname, folder, hubAddress string) {

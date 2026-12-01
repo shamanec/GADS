@@ -50,7 +50,6 @@ type RuntimeState struct {
 	AppiumPort           string // port assigned to the device for the Appium server
 
 	// Runtime fields synced to hub
-	Host          string
 	Connected     bool
 	ProviderState string
 
@@ -104,8 +103,6 @@ func (r *RuntimeState) GetProviderState() string       { return r.ProviderState 
 func (r *RuntimeState) SetProviderState(state string)  { r.ProviderState = state }
 func (r *RuntimeState) IsConnected() bool              { return r.Connected }
 func (r *RuntimeState) SetConnected(connected bool)    { r.Connected = connected }
-func (r *RuntimeState) GetHost() string                { return r.Host }
-func (r *RuntimeState) SetHost(host string)            { r.Host = host }
 func (r *RuntimeState) GetLogger() models.CustomLogger { return r.Logger }
 func (r *RuntimeState) GetContext() context.Context    { return r.Context }
 func (r *RuntimeState) GetAppiumPort() string          { return r.AppiumPort }
@@ -184,7 +181,6 @@ func (r *RuntimeState) ToSyncUpdate() models.ProviderDeviceSync {
 	defer r.appiumStateMu.RUnlock()
 	syncUpdate := models.ProviderDeviceSync{
 		UDID:                      r.DBDevice.UDID,
-		Host:                      r.Host,
 		Connected:                 r.Connected,
 		ProviderState:             r.ProviderState,
 		ReportsAppiumSessionState: true,

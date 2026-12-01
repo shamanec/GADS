@@ -292,7 +292,7 @@ func startSessionCleanup(device *devices.LocalHubDevice) {
 	if device.SessionCleanupInProgress || device.SessionID == "" {
 		return
 	}
-	host, udid, sessionID := device.Host, device.Device.UDID, device.SessionID
+	host, udid, sessionID := providerControlHost(device), device.Device.UDID, device.SessionID
 	device.SessionCleanupInProgress = true
 	device.IsAvailableForAutomation = false
 	slog.Debug("Appium cleanup started", "udid", udid, "session_id", sessionID, "busy", true)
@@ -503,7 +503,7 @@ func GridCreateSession(c *gin.Context) {
 	updatedSessionBody, _ := json.Marshal(parsedReq.Raw)
 
 	foundDevice.Mu.RLock()
-	deviceHost := foundDevice.Host
+	deviceHost := providerControlHost(foundDevice)
 	deviceUDID := foundDevice.Device.UDID
 	foundDevice.Mu.RUnlock()
 
@@ -743,7 +743,7 @@ func releaseAfterProviderError(foundDevice *devices.LocalHubDevice, sessionID st
 // status before the response is written back to the client
 func proxyGridSessionRequest(c *gin.Context, foundDevice *devices.LocalHubDevice, sessionID string, commandPath string, onResponse func(statusCode int)) {
 	foundDevice.Mu.RLock()
-	deviceHost := foundDevice.Host
+	deviceHost := providerControlHost(foundDevice)
 	deviceUDID := foundDevice.Device.UDID
 	foundDevice.Mu.RUnlock()
 

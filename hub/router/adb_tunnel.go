@@ -12,6 +12,7 @@ package router
 import (
 	"GADS/hub/auth"
 	"GADS/hub/devices"
+	"GADS/hub/tunnel"
 	"context"
 	"fmt"
 	"io"
@@ -53,7 +54,7 @@ func ADBTunnelHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "ADB tunnel requires an active remote control session on this device"})
 		return
 	}
-	host := device.Host
+	host := providerControlHost(device)
 	device.Mu.RUnlock()
 
 	// Connect to provider's ADB tunnel WebSocket
@@ -63,7 +64,9 @@ func ADBTunnelHandler(c *gin.Context) {
 		Path:   fmt.Sprintf("/device/%s/adb-tunnel", udid),
 	}
 
-	providerConn, _, _, err := ws.DefaultDialer.Dial(context.Background(), providerURL.String())
+	// The WebSocket to the provider is opened through the provider's own tunnel to the hub
+	providerDialer := ws.Dialer{NetDial: tunnel.Providers.DialContext}
+	providerConn, _, _, err := providerDialer.Dial(context.Background(), providerURL.String())
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Failed to connect to provider ADB tunnel - %s", err)})
 		return

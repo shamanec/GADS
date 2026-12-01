@@ -17,9 +17,13 @@ import (
 	"GADS/provider/logger"
 	"GADS/provider/providerutil"
 	"GADS/provider/router"
+	"GADS/provider/tunnel"
+	"context"
 	"embed"
 	"fmt"
 	"log"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -80,7 +84,17 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 	logger.SetupLogging(logLevel)
 	// Route go-ios internal logging to per-device capture instead of the terminal
 	logger.SetupGoIOSLogging()
-	logger.ProviderLogger.LogInfof("provider_setup", "Starting provider on port `%v`", config.ProviderConfig.Port)
+	logger.ProviderLogger.LogInfof("provider_setup", "Starting provider `%s` for hub `%s`", nickname, config.ProviderConfig.HubAddress)
+
+	// The provider does not listen on the network - the hub reaches it through the
+	// tunnel the provider opens. The only listener is bound to loopback, for the GADS
+	// Appium plugin that runs on this host. It is bound before any device is set up
+	// because the Appium servers are started with its address.
+	localListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Fatalf("Failed to start the provider local listener - %s", err)
+	}
+	config.SetLocalAPIURL("http://" + localListener.Addr().String())
 
 	if config.ProviderConfig.SetupAppiumServers {
 		// First we check if Appium is available at all
@@ -203,23 +217,16 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 	// Start a goroutine that will start updating devices on provider start
 	go devices.Listener()
 
-	// Start the provider server
-	err = startHTTPServer()
-	if err != nil {
-		log.Fatal("HTTP server stopped")
-	}
-}
+	// Serve the Appium plugin callbacks on the loopback listener
+	go func() {
+		localServer := &http.Server{Handler: router.HandleLocalRequests()}
+		log.Fatalf("Provider local listener stopped - %s", localServer.Serve(localListener))
+	}()
 
-func startHTTPServer() error {
-	// Handle the endpoints
-	r := router.HandleRequests()
-	// Start the provider
-	address := fmt.Sprintf("%s:%v", config.ProviderConfig.HostAddress, config.ProviderConfig.Port)
-	err := r.Run(address)
-	if err != nil {
-		return err
-	}
-	return fmt.Errorf("HTTP server stopped due to an unknown reason")
+	// Connect to the hub and serve the provider API through the tunnels. This keeps
+	// reconnecting for as long as the provider runs and never returns.
+	tunnelClient := tunnel.NewClient(hubAddress, nickname, providerSecret, router.HandleRequests(), logger.ProviderLogger)
+	tunnelClient.Run(context.Background())
 }
 
 func extractProviderResourceFiles(destination string, resourceFiles embed.FS) error {

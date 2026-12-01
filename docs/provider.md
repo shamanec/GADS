@@ -5,6 +5,7 @@ The provider component is responsible for setting up the Appium servers and mana
 ## Table of Contents
 
 - [Provider Configuration](#provider-configuration)
+- [Networking](#networking)
 - [Provider Data Folder](#provider-data-folder---optional)
 - [Provider Setup](#provider-setup)
   - [macOS](#macos)
@@ -35,6 +36,19 @@ The provider component is responsible for setting up the Appium servers and mana
 7. You can now start up a provider instance using this configuration and secret.
 
 Generating a new secret replaces the previous one. A provider instance still running with the old secret is rejected by the hub until it is restarted with the new one.
+
+## Networking
+
+The provider connects to the hub - the hub never connects to the provider.
+
+- The provider host only needs **outbound** access to the hub address given with `--hub`. No inbound port has to be opened on it, so it can sit behind NAT or a firewall, on a different network than the hub.
+- The provider opens two long-lived WebSocket connections (tunnels) to the hub and the hub sends everything through them: device control, Appium traffic, video streams. If a tunnel drops the provider reconnects on its own.
+- The provider does not listen on the network at all. Its only listener is bound to `127.0.0.1` on a port picked at startup, used by the GADS Appium plugin running on the same host.
+- The provider configuration has no host address or port. The `Admin > Providers` page shows whether each provider is currently connected to the hub.
+- For a hub reachable over the internet use an `https://` hub address so the tunnels are encrypted (`wss://`). A reverse proxy in front of the hub must allow WebSocket upgrades - see [nginx.conf.example](../nginx.conf.example).
+- WebRTC video goes directly between the browser and the provider, not through the hub. When they are on different networks a TURN server is usually needed - see the [TURN server guide](./webrtc-turn-server-guide.md). MJPEG video goes through the hub and works without one.
+
+A device is shown as offline in the hub while its provider is not connected, even if the provider process itself is running.
 
 ## Provider Data Folder - Optional
 
@@ -380,7 +394,7 @@ Android TV devices are provided over a network ADB connection and support **auto
   - `--hub=` - mandatory, the address of the hub instance so the provider can push data to it automatically, e.g `http://192.168.68.109:10000`
   - `--use-ios-pair-cache` - optional, cache iOS pair records on disk to skip the Trust dialog on reconnect for unsupervised devices (default is `false`)
 
-The provider does not connect to MongoDB. It gets its configuration, devices and files from the hub, and sends its logs to the hub, so the hub address is the only thing it needs to reach. The old `--mongo-db` flag is still accepted and ignored.
+The provider does not connect to MongoDB and does not accept connections from the hub. It gets its configuration, devices and files from the hub, sends its logs to the hub, and serves the hub's requests through tunnels it opens itself, so the hub address is the only thing it needs to reach - see [Networking](#networking). The old `--mongo-db` flag is still accepted and ignored.
 
 If the hub becomes unreachable the provider keeps running and keeps its devices set up. It retries until the hub is back and then picks up any configuration changes.
 

@@ -255,7 +255,6 @@ func createPlatformDevice(dbDevice *models.DBDevice) (PlatformDevice, error) {
 	// Initialize runtime state
 	platDev.SetProviderState("init")
 	platDev.SetConnected(false)
-	platDev.SetHost(fmt.Sprintf("%s:%v", config.ProviderConfig.HostAddress, config.ProviderConfig.Port))
 
 	return platDev, nil
 }

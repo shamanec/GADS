@@ -12,8 +12,6 @@ package models
 type Provider struct {
 	OS               string `json:"os" bson:"os"`
 	Nickname         string `json:"nickname" bson:"nickname"`
-	HostAddress      string `json:"host_address" bson:"host_address"`
-	Port             int    `json:"port" bson:"port"`
 	ProvideAndroid   bool   `json:"provide_android" bson:"provide_android"`
 	ProvideAndroidTv bool   `json:"provide_androidtv" bson:"provide_androidtv"`
 	// Provide running Android emulators as ephemeral devices - discovered from `adb devices`,
@@ -38,6 +36,9 @@ type Provider struct {
 	// serialized to JSON. `omitempty` keeps a provider update coming from the admin
 	// form (which carries no hash) from wiping the stored value on upsert.
 	SecretHash string `json:"-" bson:"secret_hash,omitempty"`
+	// Whether the provider instance currently has its tunnel to the hub open. Runtime
+	// state filled in by the hub when it lists providers, never persisted.
+	Connected bool `json:"connected" bson:"-"`
 }
 
 // ProviderBootstrap is everything a provider needs from the hub to configure itself
@@ -83,7 +84,6 @@ type ProviderSecretResponse struct {
 // for each device. It carries only the runtime fields the hub needs.
 type ProviderDeviceSync struct {
 	UDID          string `json:"udid"`
-	Host          string `json:"host"`
 	Connected     bool   `json:"connected"`
 	ProviderState string `json:"provider_state"`
 	// Appium session truth as reported by the device's appium-plugin. The marker

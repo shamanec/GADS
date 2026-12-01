@@ -78,7 +78,8 @@ func startAppium(d PlatformDevice, capabilities models.AppiumServerCapabilities)
 	capabilitiesJson, _ := json.Marshal(capabilities)
 
 	pluginConfig := models.AppiumPluginConfiguration{
-		ProviderUrl:       fmt.Sprintf("http://%s:%v", config.ProviderConfig.HostAddress, config.ProviderConfig.Port),
+		// The plugin runs inside the Appium server on this host and calls back over loopback
+		ProviderUrl:       config.LocalAPIURL(),
 		HeartBeatInterval: "2000",
 		UDID:              udid,
 	}

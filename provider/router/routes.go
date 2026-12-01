@@ -231,7 +231,6 @@ type WdaOrientationResponse struct {
 type DeviceInfoResponse struct {
 	models.DBDevice
 	// Hub-synced runtime fields
-	Host          string `json:"host"`
 	Connected     bool   `json:"connected"`
 	ProviderState string `json:"provider_state"`
 	// Provider-only runtime fields
@@ -260,7 +259,6 @@ func DeviceInfo(c *gin.Context) {
 
 	resp := DeviceInfoResponse{
 		DBDevice:        *platDev.GetDBDevice(),
-		Host:            platDev.GetHost(),
 		Connected:       platDev.IsConnected(),
 		ProviderState:   platDev.GetProviderState(),
 		HardwareModel:   platDev.GetHardwareModelValue(),

@@ -15,7 +15,7 @@ Before you begin, ensure that you have the following:
 - **Node.js and npm** installed (required for Appium)
 - **Android SDK** installed (if the provider supports managing Android devices)
 - **Appium** installed globally via npm (`npm install -g appium`)
-- Network connectivity between the Hub and the Providers, and between the Hub and MongoDB (Providers do not connect to MongoDB)
+- Providers must be able to reach the Hub address (the Hub does not connect to Providers), and the Hub must be able to reach MongoDB (Providers do not connect to MongoDB)
 
 ## Installation Steps
 

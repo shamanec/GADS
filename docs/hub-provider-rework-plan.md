@@ -1,8 +1,8 @@
 # Hub ↔ provider communication rework — implementation plan
 
-Status: **Phase 1 implemented 2026-12-01 on `feature/agnostic-provider-comms` (uncommitted); Phases 2–4 not started.** Written against commit `21b16f0a5` (`develop`). Re-verify every `file:line` reference before starting a phase; Phase 1 already moved the provider-side ones.
+Status: **Phases 1 and 2 implemented on `feature/agnostic-provider-comms`** (Phase 1 committed as `ce417b448`, Phase 2 uncommitted as of 2026-12-01). **Phases 3–4 not started.** Written against commit `21b16f0a5` (`develop`). The `file:line` references in §3–§5 describe the code before the work started and no longer match; re-verify before Phase 3.
 
-See §4.7 for what Phase 1 actually shipped and where it deviates from §4.1–4.4.
+See §4.7 and §5.8 for what Phases 1 and 2 actually shipped and where they deviate from the plan.
 
 ## 1. Goal
 
@@ -375,6 +375,47 @@ The provider no longer listens on any non-loopback address.
   6. Restart the hub: providers reconnect on their own.
   7. Appium run on one device while another device on the same provider streams MJPEG: compare command latency with and without the stream.
   8. `nmap` the provider host: no GADS port is reachable from the LAN.
+
+### 5.8 As implemented
+
+Where the code differs from §5.1–5.4:
+
+| Planned | Implemented |
+|---|---|
+| `devices.MarkProviderDisconnected` called when the control tunnel drops | Not added. `ProviderUpdate` treats every device of a provider as disconnected while `tunnel.Providers.Reachable(nickname)` is false, which takes effect on the next one-second update. A provider that stops sending updates is covered by the existing staleness checks |
+| Tunnel loss marks devices offline immediately | `Reachable` allows a 5 s grace period (`ReconnectGracePeriod`) after the control tunnel is lost, so a network blip does not throw away running automation sessions, which survive on the provider |
+| Tunnel status shown from `Registry.Connected` | `models.Provider.Connected` (`json:"connected"`, not persisted) is filled in by `GetProviders`; the provider card shows it. The page loads the list once, so the status is a snapshot |
+| Local router keeps pprof | The loopback router serves only `/device/:udid/appium-plugin/*`. pprof stays on the full router, reachable through the hub at `/provider/:name/debug/pprof/` |
+| 30 s reconnect cap, reset after one minute up | As planned, plus jitter of up to half the delay |
+
+Where things live:
+
+- Shared: `common/tunnel/wsconn.go` (`Conn`, the WebSocket-to-byte-stream adapter), `common/tunnel/tunnel.go` (classes, `ClassForPath`, `YamuxConfig`: 10 s keep-alive, 10 s write timeout, 1 MiB window on the stream class).
+- Hub: `hub/tunnel/registry.go` (`Providers`, `HostFor`, `DialContext`, `Reachable`), `hub/router/provider_tunnel.go` (`ProviderTunnelHandler`, `providerControlHost`). `proxyTransport.DialContext` is the registry, so the hub cannot dial anything that is not a tunnel address.
+- Provider: `provider/tunnel/client.go`; `provider/provider.go` binds `127.0.0.1:0` before devices are set up and stores it with `config.SetLocalAPIURL`; `router.HandleLocalRequests` is the loopback router.
+- Removed: `Provider.HostAddress`, `Provider.Port`, `ProviderDeviceSync.Host`, `LocalHubDevice.Host`, the provider's `GetHost`/`SetHost`, and the two form fields in the UI. Old MongoDB provider records still carry `host_address` and `port`; they are ignored on read.
+
+Tests added:
+
+- `common/tunnel/wsconn_test.go`: byte stream across message boundaries (3 MB), no mutation of the writer's buffer, ping answered and text skipped, close frame, yamux with 8 concurrent streams over a real WebSocket.
+- `hub/tunnel/registry_test.go`: `HostFor` round trip with free-text nicknames, refusal of non-tunnel addresses, replace-and-close on reconnect, late `Remove` of a replaced session, grace period.
+- `hub/router/provider_tunnel_test.go`: the real hub endpoint against the real provider client — GET/POST, 40 MB upload and download with hashes, 60 concurrent requests, WebSocket through `ReverseProxy`, direct WebSocket dial as the ADB handler does it, a stalled video stream not delaying control requests, reconnect after the hub side closes the tunnel.
+- Existing hub tests that pointed devices at fake provider servers by host now go through a real in-memory tunnel (`hub/router/fake_provider_tunnel_test.go`).
+
+Verified live with real binaries and a throwaway MongoDB: a provider with a space in its nickname connected both tunnels; `/provider/:name/info` and `/devices` worked through the tunnel; the provider's only listening socket was `127.0.0.1:<port>`, serving the plugin endpoints and 404 for everything else; the tunnel endpoint returned 401 without credentials; the provider reconnected about 3 s after a hub restart; killing the provider was logged by the hub and reflected in `connected`.
+
+Not done in Phase 2:
+
+- No run with real devices. Remote control, WebRTC signalling, MJPEG video, the ADB tunnel and Appium sessions have only been exercised through the tunnel with stub handlers in tests.
+- No test from a genuinely different network or through a TLS reverse proxy. The `nginx.conf.example` location block is untested.
+- No measurement of Appium latency while a video stream runs (§5.6 head-of-line risk).
+- Swagger files not regenerated.
+- The UI changes were checked with Jest and ESLint only, not in a browser.
+
+Known gaps:
+
+- Two provider processes started with the same nickname and secret replace each other's tunnels in a loop. Nothing detects or reports this.
+- `ProviderProxyHandler` flushes a 200 before proxying, so a request to a disconnected provider returns 200 with an empty body. This predates the rework.
 
 ## 6. Phase 3 — hub from MongoDB to SQLite
 
