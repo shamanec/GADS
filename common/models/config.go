@@ -34,6 +34,49 @@ type Provider struct {
 	SetupAppiumServers      bool   `json:"setup_appium_servers" bson:"setup_appium_servers"`
 	TURNUsernameSuffix      string `json:"-" bson:"-"`
 	UseIOSPairCache         bool   `json:"-" bson:"-"`
+	// SHA-256 hex of the secret the provider authenticates to the hub with. Never
+	// serialized to JSON. `omitempty` keeps a provider update coming from the admin
+	// form (which carries no hash) from wiping the stored value on upsert.
+	SecretHash string `json:"-" bson:"secret_hash,omitempty"`
+}
+
+// ProviderBootstrap is everything a provider needs from the hub to configure itself
+// and its devices. The provider fetches it on startup and again whenever the hub
+// reports a new ConfigVersion in the `/provider-update` response.
+type ProviderBootstrap struct {
+	Provider             Provider       `json:"provider"`
+	Devices              []DBDevice     `json:"devices"`
+	DefaultWorkspaceID   string         `json:"default_workspace_id"`
+	GlobalStreamSettings StreamSettings `json:"global_stream_settings"`
+	// Per-device stream setting overrides keyed by UDID - devices without an entry use the global settings
+	DeviceStreamSettings map[string]DeviceStreamSettings `json:"device_stream_settings"`
+	ConfigVersion        int64                           `json:"config_version"`
+}
+
+// ProviderUpdateResult is the hub response to a `/provider-update` request.
+type ProviderUpdateResult struct {
+	// Changes whenever configuration a provider depends on was modified in the hub
+	ConfigVersion int64 `json:"config_version"`
+}
+
+// ProviderLogBatch carries buffered provider and Appium logs from a provider to the hub.
+type ProviderLogBatch struct {
+	// Keyed by the log collection name - the provider nickname or a device UDID
+	ProviderLogs map[string][]ProviderLog `json:"provider_logs,omitempty"`
+	// Keyed by device UDID
+	AppiumLogs map[string][]AppiumPluginLog `json:"appium_logs,omitempty"`
+}
+
+// ProviderScreenSizeUpdate is sent by a provider when it detects a device screen size.
+type ProviderScreenSizeUpdate struct {
+	ScreenWidth  string `json:"screen_width"`
+	ScreenHeight string `json:"screen_height"`
+}
+
+// ProviderSecretResponse returns a freshly generated provider secret - the only time it is readable.
+type ProviderSecretResponse struct {
+	Nickname string `json:"nickname"`
+	Secret   string `json:"secret"`
 }
 
 // ProviderDeviceSync is the lightweight struct sent from provider to hub each second

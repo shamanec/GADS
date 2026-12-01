@@ -105,13 +105,26 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 	authGroup.POST("/devices/control/:udid/lock", LockDevice)
 	authGroup.POST("/devices/control/:udid/unlock", UnlockDevice)
 	authGroup.POST("/devices/control/:udid/release", ReleaseDevice)
-	authGroup.POST("/provider-update", ProviderUpdate)
 	// OAuth2 endpoints (unauthenticated)
 	authGroup.POST("/oauth/token", OAuth2TokenEndpoint)
+
+	// Endpoints called by provider instances - authenticated with the provider
+	// secret regardless of whether user authentication is enabled
+	providerGroup := r.Group("/", auth.ProviderAuthMiddleware())
+	providerGroup.POST("/provider-update", ProviderUpdate)
+	providerGroup.GET("/provider-api/config", GetProviderBootstrap)
+	providerGroup.POST("/provider-api/devices/:udid/screen-size", ProviderUpdateDeviceScreenSize)
+	providerGroup.POST("/provider-api/devices/:udid/stream-settings", ProviderUpdateDeviceStreamSettings)
+	providerGroup.POST("/provider-api/logs", ProviderAddLogs)
+	providerGroup.GET("/provider-api/files/id/:id", ProviderDownloadFileByID)
+	providerGroup.GET("/provider-api/files/name/:name", ProviderDownloadFileByName)
+
 	// Enable authentication on the endpoints below
 	if config.GlobalHubConfig.AuthEnabled {
 		authGroup.Use(auth.AuthMiddleware())
 	}
+	// Signal providers to re-fetch their configuration after admin changes
+	authGroup.Use(providerConfigVersionMiddleware())
 	authGroup.GET("/user-info", auth.GetUserInfoHandler)
 	authGroup.GET("/appium-logs", GetAppiumLogs)
 	authGroup.GET("/automation-sessions", GetAutomationSessions)
@@ -125,6 +138,7 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 	authGroup.POST("/admin/providers/add", AddProvider)
 	authGroup.POST("/admin/providers/update", UpdateProvider)
 	authGroup.DELETE("/admin/providers/:nickname", DeleteProvider)
+	authGroup.POST("/admin/providers/:nickname/secret", RegenerateProviderSecret)
 	authGroup.GET("/admin/providers/logs", GetProviderLogs)
 	authGroup.POST("/admin/device", AddDevice)
 	authGroup.PUT("/admin/device", UpdateDevice)

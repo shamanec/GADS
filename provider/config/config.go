@@ -10,23 +10,48 @@
 package config
 
 import (
-	"GADS/common/db"
 	"GADS/common/models"
+	"GADS/provider/hubclient"
+	"context"
 	"fmt"
 	"log"
 	"strings"
+	"sync"
+	"time"
 )
 
 var ProviderConfig = &models.Provider{}
 
+// fileDownloadTimeout bounds the download of provider setup files (WebDriverAgent,
+// broadcast extension, supervision profile) from the hub
+const fileDownloadTimeout = 10 * time.Minute
+
+// The latest configuration fetched from the hub. ProviderConfig is derived from it
+// once at startup; the rest (devices, stream settings) is read through the accessors
+// below so a refresh takes effect without a provider restart.
+var (
+	bootstrapMutex sync.RWMutex
+	bootstrap      models.ProviderBootstrap
+)
+
+// SetupConfig fetches the provider configuration from the hub and prepares ProviderConfig.
 func SetupConfig(nickname, folder, hubAddress string) {
-	provider, err := db.GlobalMongoStore.GetProvider(nickname)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	fetchedBootstrap, err := hubclient.Default.FetchConfig(ctx)
 	if err != nil {
-		log.Fatalf("Failed to get provider data from DB - %s", err)
+		log.Fatalf("Failed to get provider configuration from the hub at `%s` - %s", hubAddress, err)
 	}
-	if provider.Nickname == "" {
-		log.Fatal("Provider with this nickname is not registered in the DB")
+	if fetchedBootstrap.Provider.Nickname == "" {
+		log.Fatal("Provider with this nickname is not registered in the hub")
 	}
+
+	bootstrapMutex.Lock()
+	bootstrap = fetchedBootstrap
+	bootstrapMutex.Unlock()
+
+	provider := fetchedBootstrap.Provider
 	provider.ProviderFolder = folder
 	provider.HubAddress = strings.TrimSuffix(hubAddress, "/")
 	if !strings.HasSuffix(provider.WdaBundleID, ".xctrunner") {
@@ -36,27 +61,122 @@ func SetupConfig(nickname, folder, hubAddress string) {
 	ProviderConfig = &provider
 }
 
+// RefreshBootstrap fetches the configuration from the hub again and replaces the
+// cached copy. It reports whether the provider's own record differs from the one
+// the provider started with - those settings are only applied at startup, so the
+// caller should tell the operator a restart is needed.
+func RefreshBootstrap(ctx context.Context) (providerRecordChanged bool, err error) {
+	fetchedBootstrap, err := hubclient.Default.FetchConfig(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	bootstrapMutex.Lock()
+	defer bootstrapMutex.Unlock()
+
+	// The hub stamps the record every second - not a configuration change
+	previousRecord := bootstrap.Provider
+	previousRecord.LastUpdatedTimestamp = 0
+	fetchedRecord := fetchedBootstrap.Provider
+	fetchedRecord.LastUpdatedTimestamp = 0
+	providerRecordChanged = previousRecord != fetchedRecord
+
+	bootstrap = fetchedBootstrap
+	return providerRecordChanged, nil
+}
+
+// AppliedConfigVersion returns the hub configuration version of the cached configuration.
+func AppliedConfigVersion() int64 {
+	bootstrapMutex.RLock()
+	defer bootstrapMutex.RUnlock()
+	return bootstrap.ConfigVersion
+}
+
+// ProviderDevices returns a copy of the devices registered to this provider in the hub.
+func ProviderDevices() []models.DBDevice {
+	bootstrapMutex.RLock()
+	defer bootstrapMutex.RUnlock()
+	providerDevices := make([]models.DBDevice, len(bootstrap.Devices))
+	copy(providerDevices, bootstrap.Devices)
+	return providerDevices
+}
+
+// DefaultWorkspaceID returns the id of the workspace devices without one belong to.
+func DefaultWorkspaceID() string {
+	bootstrapMutex.RLock()
+	defer bootstrapMutex.RUnlock()
+	return bootstrap.DefaultWorkspaceID
+}
+
+// GlobalStreamSettings returns the stream settings applied to devices without their own.
+func GlobalStreamSettings() models.StreamSettings {
+	bootstrapMutex.RLock()
+	defer bootstrapMutex.RUnlock()
+	return bootstrap.GlobalStreamSettings
+}
+
+// DeviceStreamSettings returns the stream settings saved for a specific device, if any.
+func DeviceStreamSettings(udid string) (models.DeviceStreamSettings, bool) {
+	bootstrapMutex.RLock()
+	defer bootstrapMutex.RUnlock()
+	settings, ok := bootstrap.DeviceStreamSettings[udid]
+	return settings, ok
+}
+
+// CacheDeviceScreenSize records screen dimensions the provider just saved to the hub.
+// The device sync loop copies configuration from the cached device records onto the
+// live devices, so without this the freshly detected size would be overwritten by the
+// stale cached one until the next configuration refresh.
+func CacheDeviceScreenSize(udid, screenWidth, screenHeight string) {
+	bootstrapMutex.Lock()
+	defer bootstrapMutex.Unlock()
+	for deviceIndex := range bootstrap.Devices {
+		if bootstrap.Devices[deviceIndex].UDID == udid {
+			bootstrap.Devices[deviceIndex].ScreenWidth = screenWidth
+			bootstrap.Devices[deviceIndex].ScreenHeight = screenHeight
+			return
+		}
+	}
+}
+
+// CacheDeviceStreamSettings records stream settings the provider just saved to the
+// hub, so a device reprovisioned before the next configuration refresh keeps them.
+func CacheDeviceStreamSettings(settings models.DeviceStreamSettings) {
+	bootstrapMutex.Lock()
+	defer bootstrapMutex.Unlock()
+	if bootstrap.DeviceStreamSettings == nil {
+		bootstrap.DeviceStreamSettings = make(map[string]models.DeviceStreamSettings)
+	}
+	bootstrap.DeviceStreamSettings[settings.UDID] = settings
+}
+
 func SetupIOSSupervisionProfileFile() error {
-	return db.GlobalMongoStore.DownloadFile("supervision.p12", ProviderConfig.ProviderFolder)
+	ctx, cancel := context.WithTimeout(context.Background(), fileDownloadTimeout)
+	defer cancel()
+	return hubclient.Default.DownloadFileByName(ctx, "supervision.p12", ProviderConfig.ProviderFolder)
 }
 
 func SetupWebDriverAgentFile() error {
+	ctx, cancel := context.WithTimeout(context.Background(), fileDownloadTimeout)
+	defer cancel()
 	// A provider now references a specific uploaded WebDriverAgent IPA by its
-	// MongoDB id. Download that one, but always write it under the fixed local
+	// file id. Download that one, but always write it under the fixed local
 	// name the install step expects. Fall back to the legacy fixed-filename
 	// lookup for providers configured before the per-provider selection existed.
 	if ProviderConfig.WebDriverAgentIPA != "" {
-		return db.GlobalMongoStore.DownloadFileByID(ProviderConfig.WebDriverAgentIPA, ProviderConfig.ProviderFolder, "WebDriverAgent.ipa")
+		return hubclient.Default.DownloadFileByID(ctx, ProviderConfig.WebDriverAgentIPA, ProviderConfig.ProviderFolder, "WebDriverAgent.ipa")
 	}
-	return db.GlobalMongoStore.DownloadFile("WebDriverAgent.ipa", ProviderConfig.ProviderFolder)
+	return hubclient.Default.DownloadFileByName(ctx, "WebDriverAgent.ipa", ProviderConfig.ProviderFolder)
 }
 
 func SetupBroadcastFile() error {
 	// A provider optionally references a specific uploaded broadcast extension IPA
-	// by its MongoDB id. When one is selected, download it under the fixed local
+	// by its file id. When one is selected, download it under the fixed local
 	// name the install step expects. Nothing to do when none is selected.
 	if ProviderConfig.BroadcastIPA == "" {
 		return nil
 	}
-	return db.GlobalMongoStore.DownloadFileByID(ProviderConfig.BroadcastIPA, ProviderConfig.ProviderFolder, "Broadcast.ipa")
+	ctx, cancel := context.WithTimeout(context.Background(), fileDownloadTimeout)
+	defer cancel()
+	return hubclient.Default.DownloadFileByID(ctx, ProviderConfig.BroadcastIPA, ProviderConfig.ProviderFolder, "Broadcast.ipa")
 }

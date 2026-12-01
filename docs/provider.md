@@ -30,7 +30,11 @@ The provider component is responsible for setting up the Appium servers and mana
 2. Navigate to the `Admin` section.
 3. Open `Providers`.
 4. On the `New provider` tab, fill in all necessary data and save.
-5. You should see a new provider component with the configuration you provided. You can now start up a provider instance using this configuration.
+5. You should see a new provider component with the configuration you provided.
+6. Open the provider for editing and click `Generate secret`. Copy the secret - it is shown only once. The provider instance uses it to authenticate to the hub.
+7. You can now start up a provider instance using this configuration and secret.
+
+Generating a new secret replaces the previous one. A provider instance still running with the old secret is rejected by the hub until it is restarted with the new one.
 
 ## Provider Data Folder - Optional
 
@@ -369,23 +373,28 @@ Android TV devices are provided over a network ADB connection and support **auto
 ## Starting a provider instance
 
 - Execute `./GADS provider` providing the following flags:
-  - `--nickname=` - mandatory, this is used to get the correct provider configuration from MongoDB
-  - `--mongo-db=` - optional, IP address and port of the MongoDB instance (default is `localhost:27017`)
+  - `--nickname=` - mandatory, this is used to get the correct provider configuration from the hub
+  - `--provider-secret=` - mandatory unless the `GADS_PROVIDER_SECRET` environment variable is set, the secret generated for this provider in the hub UI (see [Provider Configuration](#provider-configuration)). The flag takes precedence over the environment variable. Prefer the environment variable for services, so the secret does not show up in the process list
   - `--provider-folder=` - optional, folder where provider should store logs and apps and other needed files. Can be relative path to the folder where provider binary is located or full path on the host - `./test`, `.`, `./test/test1`, `/Users/shamanec/Desktop/test` are all valid. Default is the folder where the binary is currently located - `.`
   - `--log-level=` - optional, how verbose should the provider logs be (default is `info`, use `debug` for more log output)
   - `--hub=` - mandatory, the address of the hub instance so the provider can push data to it automatically, e.g `http://192.168.68.109:10000`
   - `--use-ios-pair-cache` - optional, cache iOS pair records on disk to skip the Trust dialog on reconnect for unsupervised devices (default is `false`)
 
+The provider does not connect to MongoDB. It gets its configuration, devices and files from the hub, and sends its logs to the hub, so the hub address is the only thing it needs to reach. The old `--mongo-db` flag is still accepted and ignored.
+
+If the hub becomes unreachable the provider keeps running and keeps its devices set up. It retries until the hub is back and then picks up any configuration changes.
+
 ## Logging
 
-Provider logs both to local files and to MongoDB.
+Provider logs both to local files and to the hub.
 Provider logs can be found in the `provider.log` file in the used provider folder - default or provided by the `--provider-folder` flag.  
-They will also be stored in MongoDB in DB `logs` and collection corresponding to the provider nickname.
+They are also sent to the hub, which stores them in MongoDB in DB `logs` and collection corresponding to the provider nickname.
+While the hub is unreachable up to 10000 of the most recent log entries are kept in memory and delivered once it is back; the local log files are always complete.
 
 ## Device logs
 
 On start a log folder and file is created for each device relative to the used provider folder - default or provided by the `--provider-folder` flag.  
-They will also be stored in MongoDB in DB `logs` and collection corresponding to the device UDID.
+They are also sent to the hub, which stores them in MongoDB in DB `logs` and collection corresponding to the device UDID.
 
 ### SDB - Tizen Only
 

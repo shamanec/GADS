@@ -20,13 +20,23 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"GADS/common/models"
+	"GADS/hub/auth"
 	"GADS/hub/devices"
 )
 
 func postProviderUpdate(t *testing.T, payload models.ProviderData) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
+	// The handler stamps the provider in the DB - these tests run without one
+	originalTouch := touchProviderLastUpdated
+	touchProviderLastUpdated = func(string) error { return nil }
+	defer func() { touchProviderLastUpdated = originalTouch }()
+
 	router := gin.New()
+	// Stand in for ProviderAuthMiddleware: the request comes from the provider named in the payload
+	router.Use(func(c *gin.Context) {
+		auth.SetAuthenticatedProviderNickname(c, payload.ProviderData.Nickname)
+	})
 	router.POST("/provider-update", ProviderUpdate)
 
 	body, err := json.Marshal(payload)

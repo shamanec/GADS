@@ -11,12 +11,13 @@ package router
 
 import (
 	"GADS/common/api"
-	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/common/utils"
 	"GADS/provider/config"
 	"GADS/provider/devices"
+	"GADS/provider/hubclient"
 	"GADS/provider/logger"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"GADS/common"
 
@@ -180,8 +182,9 @@ func InstallStoredApp(c *gin.Context) {
 	// Download under a unique local name that preserves the extension so the
 	// install/zip handling works and concurrent installs don't collide
 	localName := payload.FileID + ext
-	if err := db.GlobalMongoStore.DownloadFileByID(payload.FileID, config.ProviderConfig.ProviderFolder, localName); err != nil {
-		api.InternalError(c, fmt.Sprintf("Failed to download app from MongoDB - %s", err))
+	// Tied to the request - if the hub gives up on the install the download stops too
+	if err := hubclient.Default.DownloadFileByID(c.Request.Context(), payload.FileID, config.ProviderConfig.ProviderFolder, localName); err != nil {
+		api.InternalError(c, fmt.Sprintf("Failed to download app from the hub - %s", err))
 		return
 	}
 	// Always clean up the downloaded file when done
@@ -629,11 +632,14 @@ func UpdateDeviceStreamSettings(c *gin.Context) {
 		StreamScalingFactor: rcDev.GetStreamScalingFactor(),
 	}
 
-	err = db.GlobalMongoStore.UpdateDeviceStreamSettings(udid, deviceStreamSettings)
-	if err != nil {
-		api.InternalError(c, "Failed to update device stream settings in the DB")
+	saveCtx, cancelSave := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancelSave()
+	if err = hubclient.Default.SaveStreamSettings(saveCtx, deviceStreamSettings); err != nil {
+		api.InternalError(c, fmt.Sprintf("Failed to save device stream settings to the hub - %s", err))
 		return
 	}
+	// Keep the cached configuration in step so a reprovision reuses these settings
+	config.CacheDeviceStreamSettings(deviceStreamSettings)
 
 	api.OKMessage(c, "Stream settings updated")
 }

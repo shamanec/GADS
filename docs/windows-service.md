@@ -15,7 +15,7 @@ Before you begin, ensure that you have the following:
 - **Node.js and npm** installed (required for Appium)
 - **Android SDK** installed (if the provider supports managing Android devices)
 - **Appium** installed globally via npm (`npm install -g appium`)
-- Network connectivity between Hub, Providers, and MongoDB
+- Network connectivity between the Hub and the Providers, and between the Hub and MongoDB (Providers do not connect to MongoDB)
 
 ## Installation Steps
 
@@ -97,14 +97,15 @@ Create a `gads-provider.xml` file in the same directory as `GADS.exe`:
 
     <!-- Service executable configuration -->
     <executable>GADS.exe</executable>
-    <arguments>provider --nickname=%PROVIDER_NICKNAME% --mongo-db=%PROVIDER_MONGO_DB% --hub=%PROVIDER_HUB% --log-level=%PROVIDER_LOG_LEVEL%</arguments>
+    <arguments>provider --nickname=%PROVIDER_NICKNAME% --hub=%PROVIDER_HUB% --log-level=%PROVIDER_LOG_LEVEL%</arguments>
 
     <!-- Environment variables -->
     <env name="NPM_PATH" value="C:\Program Files\nodejs"/>
     <env name="ANDROID_HOME" value="C:\Android\Sdk"/>
     <env name="JAVA_HOME" value="C:\Program Files\Java\jdk-17"/>
     <env name="PROVIDER_NICKNAME" value="YOUR_PROVIDER_NICKNAME"/>
-    <env name="PROVIDER_MONGO_DB" value="YOUR_MONGO_DB_HOST:YOUR_MONGO_DB_PORT"/>
+    <!-- The secret generated for this provider in the hub UI, read by the provider from the environment -->
+    <env name="GADS_PROVIDER_SECRET" value="YOUR_PROVIDER_SECRET"/>
     <env name="PROVIDER_HUB" value="YOUR_HUB_URL"/>
     <env name="PROVIDER_LOG_LEVEL" value="debug"/>
     <env name="PATH" value="%NPM_PATH%;%ANDROID_HOME%\platform-tools;%JAVA_HOME%\bin;%PATH%"/>

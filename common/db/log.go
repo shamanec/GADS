@@ -11,8 +11,10 @@ package db
 
 import (
 	"GADS/common/models"
+	"fmt"
 
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
@@ -46,4 +48,54 @@ func (m *MongoStore) AddAppiumLog(collectionName string, log models.AppiumPlugin
 	coll := m.GetCollectionWithDB(appiumLogDB, collectionName)
 
 	return InsertDocument(m.Ctx, coll, log)
+}
+
+// AddAppiumLogs stores a batch of Appium plugin logs for a device.
+func (m *MongoStore) AddAppiumLogs(udid string, logs []models.AppiumPluginLog) error {
+	if len(logs) == 0 {
+		return nil
+	}
+	coll := m.GetCollectionWithDB(appiumLogDB, udid)
+
+	documents := make([]any, len(logs))
+	for logIndex := range logs {
+		documents[logIndex] = logs[logIndex]
+	}
+	_, err := coll.InsertMany(m.Ctx, documents)
+	return err
+}
+
+// AddProviderLogs stores a batch of provider logs in the given collection - the
+// provider nickname for provider-level logs or a device UDID for device-level logs.
+func (m *MongoStore) AddProviderLogs(collectionName string, logs []models.ProviderLog) error {
+	if len(logs) == 0 {
+		return nil
+	}
+	coll := m.GetCollectionWithDB(providerLogDB, collectionName)
+
+	documents := make([]any, len(logs))
+	for logIndex := range logs {
+		documents[logIndex] = logs[logIndex]
+	}
+	_, err := coll.InsertMany(m.Ctx, documents)
+	return err
+}
+
+// EnsureAppiumLogCollection makes sure the capped Appium log collection of a device
+// and its sort index exist. Appium logs are high volume so each device gets a capped
+// collection that discards the oldest entries on its own.
+func (m *MongoStore) EnsureAppiumLogCollection(udid string) error {
+	// A no-op when the collection already exists
+	if err := m.CreateCappedCollectionWithDB(appiumLogDB, udid, 30000, 30); err != nil {
+		return fmt.Errorf("failed to create capped Appium logs collection for device `%s` - %s", udid, err)
+	}
+
+	appiumCollectionIndexModel := mongo.IndexModel{
+		Keys: bson.D{
+			{Key: "timestamp", Value: 1},
+			{Key: "session_id", Value: 1},
+			{Key: "sequenceNumber", Value: 1},
+		},
+	}
+	return m.AddCollectionIndexWithDB(appiumLogDB, udid, appiumCollectionIndexModel)
 }

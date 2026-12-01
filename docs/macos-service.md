@@ -26,8 +26,8 @@ Paste the following configuration, adjusting the values for your environment:
         <string>provider</string>
         <string>--hub</string>
         <string>http://___.___.___.___:PORT</string>
-        <string>--mongo-db</string>
-        <string>___.___.___.___:27017</string>
+        <string>--provider-secret</string>
+        <string>YOUR-PROVIDER-SECRET</string>
         <string>--nickname</string>
         <string>YOUR-PROVIDER-NAME</string>
         <string>--log-level</string>
@@ -90,4 +90,4 @@ To apply changes made to the .plist file, run the bootout command above followed
 ## Troubleshooting
 Input/Output Error: If bootstrap fails with Error 5, it usually means the service is already loaded or the file has a syntax error. Try a full reboot of the Mac.
 Permission Denied: Ensure the binary has Full Disk Access and that you used sudo for all launchctl commands.
-Device Offline: If the provider is running but devices are offline, check the logs to ensure the provider can reach the Hub's MongoDB port (27017).
+Device Offline: If the provider is running but devices are offline, check the logs to ensure the provider can reach the hub address and that its secret is the one last generated for it in the hub UI.

@@ -10,43 +10,39 @@
 package devices
 
 import (
-	"log"
+	"context"
+	"fmt"
+	"time"
 
-	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/provider/config"
+	"GADS/provider/hubclient"
 )
 
-func getDBProviderDevices() map[string]*models.DBDevice {
-	var deviceDataMap = make(map[string]*models.DBDevice)
+// persistDeviceScreenSize saves the screen dimensions detected on a device to the hub
+// and mirrors them into the cached device configuration, which the device sync loop
+// would otherwise use to overwrite the fresh values with the previous ones.
+func persistDeviceScreenSize(udid, screenWidth, screenHeight string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
-	deviceData, err := db.GlobalMongoStore.GetProviderDevices(config.ProviderConfig.Nickname)
-	if err != nil {
-		return nil
+	if err := hubclient.Default.UpdateScreenSize(ctx, udid, screenWidth, screenHeight); err != nil {
+		return fmt.Errorf("failed to save device screen dimensions to the hub - %s", err)
 	}
+	config.CacheDeviceScreenSize(udid, screenWidth, screenHeight)
+	return nil
+}
 
-	for _, dbDevice := range deviceData {
-		// The GetStream WebRTC integration was removed - fall back to GADS H264 WebRTC
-		if dbDevice.StreamType == models.AndroidWebRTCGetStreamStreamTypeId {
-			dbDevice.StreamType = models.AndroidWebRTCGadsH264StreamTypeId
-			if err := db.GlobalMongoStore.AddOrUpdateDevice(&dbDevice); err != nil {
-				log.Printf("Failed to update device %s from removed GetStream stream type to GADS H264 - %s", dbDevice.UDID, err)
-			}
-		}
-		// Ensure that devices are associated with the Default workspace if not specified
-		if dbDevice.WorkspaceID == "" {
-			if defaultWorkspace, err := db.GlobalMongoStore.GetDefaultWorkspace(); err == nil {
-				dbDevice.WorkspaceID = defaultWorkspace.ID
-				// Persist the workspace association in the database
-				err := db.GlobalMongoStore.AddOrUpdateDevice(&dbDevice)
-				if err != nil {
-					log.Printf("Failed to associate device %s with default workspace - %s", dbDevice.UDID, err)
-				}
-			} else {
-				return nil
-			}
-		}
-		deviceDataMap[dbDevice.UDID] = &dbDevice
+// getHubProviderDevices returns the devices registered to this provider, keyed by
+// UDID, from the configuration last fetched from the hub. The hub normalizes the
+// records (workspace association, removed stream types) before handing them out.
+func getHubProviderDevices() map[string]*models.DBDevice {
+	providerDevices := config.ProviderDevices()
+
+	deviceDataMap := make(map[string]*models.DBDevice, len(providerDevices))
+	for deviceIndex := range providerDevices {
+		dbDevice := &providerDevices[deviceIndex]
+		deviceDataMap[dbDevice.UDID] = dbDevice
 	}
 
 	return deviceDataMap

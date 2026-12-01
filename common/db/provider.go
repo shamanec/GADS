@@ -48,6 +48,14 @@ func (m *MongoStore) UpdateProviderTimestamp(nickname string) error {
 	return PartialDocumentUpdate(m.Ctx, coll, filter, updates)
 }
 
+// SetProviderSecretHash stores the hash of the secret the provider authenticates to the hub with.
+func (m *MongoStore) SetProviderSecretHash(nickname, secretHash string) error {
+	coll := m.GetCollection("providers")
+	filter := bson.M{"nickname": nickname}
+	updates := bson.M{"secret_hash": secretHash}
+	return PartialDocumentUpdate(m.Ctx, coll, filter, updates)
+}
+
 // This is a temporary function that will update all current provider configurations that do not have the new `setup_appium_servers` property.
 // It will set it to true by default so we do not break the setup for people that already have it from a previous version
 func (m *MongoStore) InitializeProviderSetupAppiumServers() (int64, error) {

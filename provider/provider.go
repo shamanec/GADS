@@ -10,10 +10,10 @@
 package provider
 
 import (
-	"GADS/common/db"
-	"GADS/common/models"
+	"GADS/common/constants"
 	"GADS/provider/config"
 	"GADS/provider/devices"
+	"GADS/provider/hubclient"
 	"GADS/provider/logger"
 	"GADS/provider/providerutil"
 	"GADS/provider/router"
@@ -23,7 +23,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"github.com/spf13/pflag"
 )
@@ -33,7 +32,7 @@ var targetAppiumPluginVersion = "0.0.13"
 func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 	logLevel, _ := flags.GetString("log-level")
 	nickname, _ := flags.GetString("nickname")
-	mongoDb, _ := flags.GetString("mongo-db")
+	providerSecret, _ := flags.GetString("provider-secret")
 	providerFolder, _ := flags.GetString("provider-folder")
 	hubAddress, _ := flags.GetString("hub")
 	turnUsernameSuffix, _ := flags.GetString("turn-username-suffix")
@@ -45,6 +44,15 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 
 	if hubAddress == "" {
 		log.Fatalf("Please provide valid GADS hub instance address via the --hub flag, e.g. --hub=http://192.168.1.6:10000")
+	}
+
+	// The flag takes precedence over the environment variable
+	if providerSecret == "" {
+		providerSecret = os.Getenv(constants.ProviderSecretEnvVar)
+	}
+	if providerSecret == "" {
+		log.Fatalf("Please provide the provider secret via the --provider-secret flag or the %s environment variable. "+
+			"Generate one for this provider in the hub Admin > Providers page", constants.ProviderSecretEnvVar)
 	}
 
 	if providerFolder == "." {
@@ -59,8 +67,8 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 		log.Fatalf("Failed to create provider folder `%s` - %s", providerFolder, err)
 	}
 
-	db.InitMongo(mongoDb, "gads")
-	defer db.GlobalMongoStore.Close()
+	// Everything the provider persists or reads from persistent state goes through the hub
+	hubclient.Default = hubclient.New(hubAddress, nickname, providerSecret)
 
 	// Set up the provider configuration
 	config.SetupConfig(nickname, providerFolder, hubAddress)
@@ -73,22 +81,6 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 	// Route go-ios internal logging to per-device capture instead of the terminal
 	logger.SetupGoIOSLogging()
 	logger.ProviderLogger.LogInfof("provider_setup", "Starting provider on port `%v`", config.ProviderConfig.Port)
-
-	// Check if the default workspace exists
-	defaultWorkspace, err := db.GlobalMongoStore.GetDefaultWorkspace()
-	if err != nil {
-		// Create default workspace if none exist
-		defaultWorkspace = models.Workspace{
-			Name:        "Default Workspace",
-			Description: "This is the default workspace.",
-			IsDefault:   true,
-		}
-		err := db.GlobalMongoStore.AddWorkspace(&defaultWorkspace)
-		if err != nil {
-			log.Fatalf("Failed to create default workspace - %s", err)
-		}
-		logger.ProviderLogger.LogInfo("provider_setup", "Created default workspace")
-	}
 
 	if config.ProviderConfig.SetupAppiumServers {
 		// First we check if Appium is available at all
@@ -149,25 +141,25 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 		logger.ProviderLogger.LogInfo("provider_setup", "Provider is not configured to set up Appium servers, skipped Appium and GADS Appium plugin checks")
 	}
 
-	// Download supervision profile file from MongoDB if a supervision password was supplied
+	// Download supervision profile file from the hub if a supervision password was supplied
 	if config.ProviderConfig.SupervisionPassword != "" {
 		err = config.SetupIOSSupervisionProfileFile()
 		if err != nil {
-			log.Fatalf("You've set up a supervision profile password but there is something wrong with providing the supervision profile file from MongoDB - %s", err)
+			log.Fatalf("You've set up a supervision profile password but there is something wrong with providing the supervision profile file from the hub - %s", err)
 		}
 	}
 
 	if config.ProviderConfig.ProvideIOS {
 		err = config.SetupWebDriverAgentFile()
 		if err != nil {
-			log.Fatalf("Could not provide WebDriverAgent.ipa file from MongoDB - %s", err)
+			log.Fatalf("Could not provide WebDriverAgent.ipa file from the hub - %s", err)
 		}
 
 		// The broadcast extension IPA is optional - only download it when the
 		// provider has one selected. Failure is non-fatal so a broadcast
 		// misconfiguration does not stop the provider from serving iOS devices.
 		if err = config.SetupBroadcastFile(); err != nil {
-			logger.ProviderLogger.LogErrorf("provider_setup", "Could not provide Broadcast.ipa file from MongoDB - %s", err)
+			logger.ProviderLogger.LogErrorf("provider_setup", "Could not provide Broadcast.ipa file from the hub - %s", err)
 		}
 	}
 
@@ -221,8 +213,6 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 func startHTTPServer() error {
 	// Handle the endpoints
 	r := router.HandleRequests()
-	// Start periodically updating the provider data in the DB
-	go updateProviderInDB()
 	// Start the provider
 	address := fmt.Sprintf("%s:%v", config.ProviderConfig.HostAddress, config.ProviderConfig.Port)
 	err := r.Run(address)
@@ -230,18 +220,6 @@ func startHTTPServer() error {
 		return err
 	}
 	return fmt.Errorf("HTTP server stopped due to an unknown reason")
-}
-
-// Periodically send current provider data updates to MongoDB
-func updateProviderInDB() {
-	for {
-		err := db.GlobalMongoStore.UpdateProviderTimestamp(config.ProviderConfig.Nickname)
-		if err != nil {
-			logger.ProviderLogger.LogErrorf("update_provider", "Failed to upsert provider in DB - %s", err)
-		}
-
-		time.Sleep(1 * time.Second)
-	}
 }
 
 func extractProviderResourceFiles(destination string, resourceFiles embed.FS) error {

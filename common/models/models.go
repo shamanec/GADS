@@ -250,6 +250,8 @@ type ProviderLog struct {
 	Level     string `json:"level" bson:"level"`
 	Message   string `json:"message" bson:"message"`
 	Timestamp int64  `json:"timestamp" bson:"timestamp"`
+	// Nickname of the provider that produced the log
+	Host string `json:"host,omitempty" bson:"host"`
 }
 
 type TizenTVInfo struct {

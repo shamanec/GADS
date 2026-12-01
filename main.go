@@ -28,7 +28,6 @@ var resourceFiles embed.FS
 
 func main() {
 	var rootCmd = &cobra.Command{Use: "GADS"}
-	rootCmd.PersistentFlags().String("mongo-db", "localhost:27017", "The address of the MongoDB instance")
 
 	// Hub Command
 	var hubCmd = &cobra.Command{
@@ -38,6 +37,7 @@ func main() {
 			hub.StartHub(cmd.Flags(), AppVersion, uiFiles, resourceFiles)
 		},
 	}
+	hubCmd.Flags().String("mongo-db", "localhost:27017", "The address of the MongoDB instance")
 	hubCmd.Flags().String("host-address", "localhost", "The IP address of the host machine")
 	hubCmd.Flags().String("port", "", "The port on which the component should run")
 	hubCmd.Flags().Bool("auth", true, "Enable or disable authentication on hub endpoints, default is `true`")
@@ -63,6 +63,12 @@ func main() {
 	providerCmd.Flags().String("provider-folder", ".", "The folder where logs and other data will be stored")
 	providerCmd.Flags().String("log-level", "info", "The verbosity of the logs of the provider instance")
 	providerCmd.Flags().String("hub", "", "The address of the GADS hub instance")
+	providerCmd.Flags().String("provider-secret", "", "The secret this provider authenticates to the hub with, generated in the hub Admin > Providers page."+
+		"\nCan also be supplied via the GADS_PROVIDER_SECRET environment variable, the flag takes precedence")
+	// Providers no longer connect to MongoDB - the flag is accepted and ignored so existing
+	// service definitions and scripts that still pass it keep starting
+	providerCmd.Flags().String("mongo-db", "", "Deprecated and ignored - providers no longer connect to MongoDB")
+	providerCmd.Flags().MarkDeprecated("mongo-db", "providers no longer connect to MongoDB, remove the flag") //nolint:errcheck
 	providerCmd.Flags().String("turn-username-suffix", "gads", "Suffix to append to TURN usernames (format: timestamp:suffix)")
 	providerCmd.Flags().Bool("use-ios-pair-cache", false, "Cache iOS pair records on disk to skip Trust dialog on reconnect (for unsupervised devices)")
 	rootCmd.AddCommand(providerCmd)

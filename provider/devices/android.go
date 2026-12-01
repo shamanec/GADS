@@ -10,7 +10,6 @@
 package devices
 
 import (
-	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/provider/config"
 	"GADS/provider/logger"
@@ -673,10 +672,7 @@ func (d *AndroidDevice) updateScreenSizeADB() error {
 		return nil
 	}
 
-	if err := db.GlobalMongoStore.UpdateDeviceScreenSize(d.GetUDID(), d.DBDevice.ScreenWidth, d.DBDevice.ScreenHeight); err != nil {
-		return fmt.Errorf("Failed to upsert new device screen dimensions to DB - %s", err)
-	}
-	return nil
+	return persistDeviceScreenSize(d.GetUDID(), d.DBDevice.ScreenWidth, d.DBDevice.ScreenHeight)
 }
 
 // GetInstalledAppBundleIDs returns the bundle identifiers (package names) of third-party installed apps.

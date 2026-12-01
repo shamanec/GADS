@@ -135,7 +135,7 @@ GADS, including both open source and obfuscated proprietary components, is freel
 > Before getting started, make sure you have the following:
 >
 > - A **MongoDB** instance (v6.0 recommended)
-> - Network connectivity between Hub, Providers, MongoDB, and Selenium Grid
+> - Network connectivity between Hub, Providers, and Selenium Grid, and between the Hub and MongoDB (Providers do not connect to MongoDB)
 >
 > ---
 
@@ -183,7 +183,7 @@ go build -tags ui .
 
 #### 🌱 MongoDB
 
-The project uses MongoDB for storing logs and for synchronization of some data between hub and providers.
+The hub uses MongoDB for storing configuration, files and logs. Only the hub connects to it - providers get everything they need from the hub.
 You can either run MongoDB in a docker container:
 
 - You need to have Docker(Docker Desktop on macOS, Windows) installed.

@@ -17,7 +17,6 @@ import (
 
 	"github.com/Masterminds/semver"
 
-	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/provider/config"
 	"GADS/provider/logger"
@@ -139,11 +138,9 @@ func ensureEmulatorDevice(serial string, avdName string) (string, error) {
 
 	// Ephemeral devices always live in the default workspace - there is no DB
 	// record an admin could move to another one
-	workspaceID := ""
-	if defaultWorkspace, err := db.GlobalMongoStore.GetDefaultWorkspace(); err == nil {
-		workspaceID = defaultWorkspace.ID
-	} else {
-		logger.ProviderLogger.LogWarnf("emulator_discovery", "Could not resolve default workspace for emulator device `%s` - %v", udid, err)
+	workspaceID := config.DefaultWorkspaceID()
+	if workspaceID == "" {
+		logger.ProviderLogger.LogWarnf("emulator_discovery", "Could not resolve default workspace for emulator device `%s`", udid)
 	}
 
 	dbDevice := &models.DBDevice{

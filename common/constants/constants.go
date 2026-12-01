@@ -19,6 +19,16 @@ const (
 	AndroidSharedStorageRoot           = "/storage/emulated/0"
 )
 
+const (
+	// ProviderSecretPrefix makes a provider secret recognizable in configs and logs
+	ProviderSecretPrefix = "gadsp_"
+	// ProviderNicknameHeader carries the nickname of the provider making a request to the hub
+	ProviderNicknameHeader = "X-GADS-Provider"
+	// ProviderSecretEnvVar is the environment variable a provider reads its secret from
+	// when the `--provider-secret` flag is not set
+	ProviderSecretEnvVar = "GADS_PROVIDER_SECRET"
+)
+
 var AndroidAllowedSharedStorageFolders = []string{
 	AndroidSharedStorageRoot + "/DCIM",
 	AndroidSharedStorageRoot + "/Documents",

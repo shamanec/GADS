@@ -10,9 +10,7 @@
 package devices
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -23,15 +21,11 @@ import (
 	"github.com/Masterminds/semver"
 
 	"GADS/common"
-	"GADS/common/constants"
-	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/provider/config"
+	"GADS/provider/hubclient"
 	"GADS/provider/logger"
 	"GADS/provider/providerutil"
-
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 var netClient = &http.Client{
@@ -52,8 +46,6 @@ func Listener() {
 	go updateProviderHub()
 }
 
-// syncDevicesToDB polls the DB for device config changes and reconciles DevManager:
-// updates DB fields on existing devices, removes deleted devices, adds new ones.
 // applySetupTimeConfig copies the configuration that is only wired while the device
 // is being set up and reports whether the device has to be reprovisioned for the
 // change to take effect.
@@ -70,8 +62,12 @@ func applySetupTimeConfig(dbDevice *models.DBDevice, updatedDevice *models.DBDev
 	return true
 }
 
-func syncDevicesToDB() {
-	updatedDevices := getDBProviderDevices()
+// syncDevicesFromHub reconciles DevManager with the device configuration last fetched
+// from the hub: updates configuration fields on existing devices, removes deleted
+// devices, adds new ones. It only reads the cached configuration, which
+// updateProviderHub refreshes when the hub reports a change.
+func syncDevicesFromHub() {
+	updatedDevices := getHubProviderDevices()
 
 	var devicesToRemove []string
 	var devicesToReset []string
@@ -147,16 +143,18 @@ func syncDevicesToDB() {
 }
 
 // updateProviderHub sends the current device state to the hub every second.
+//
+// The provider keeps running when the hub is unreachable - devices stay provisioned
+// and the loop picks up where it left off once the hub is back. The hub answers each
+// update with its configuration version; when it differs from the one the provider
+// applied, the provider fetches its configuration again.
 func updateProviderHub() {
-	client := &http.Client{
-		Timeout: 5 * time.Second,
-	}
-	var failureCounter = 1
+	// Hub failures in a row - the first one is logged, then one every failureLogInterval,
+	// so an hour of hub downtime does not produce an hour of identical log lines
+	const failureLogInterval = 30
+	consecutiveFailures := 0
 
 	for {
-		if failureCounter >= 30 {
-			log.Fatalf("Unsuccessfully attempted to update device data in hub 30 times, killing provider")
-		}
 		time.Sleep(1 * time.Second)
 
 		var syncPayload models.ProviderData
@@ -167,32 +165,47 @@ func updateProviderHub() {
 			syncPayload.DeviceData = append(syncPayload.DeviceData, platDev.ToSyncUpdate())
 		}
 
-		jsonData, err := json.Marshal(syncPayload)
+		updateCtx, cancelUpdate := context.WithTimeout(context.Background(), hubUpdateTimeout)
+		hubConfigVersion, err := hubclient.Default.SendUpdate(updateCtx, syncPayload)
+		cancelUpdate()
 		if err != nil {
-			failureCounter++
-			logger.ProviderLogger.LogErrorf("hub_sync", "Failed marshaling provider data to json - %s", err)
+			consecutiveFailures++
+			if consecutiveFailures == 1 || consecutiveFailures%failureLogInterval == 0 {
+				logger.ProviderLogger.LogErrorf("hub_sync", "Failed to update provider data in hub, `%v` failed attempts in a row, will keep retrying - %s", consecutiveFailures, err)
+			}
 			continue
 		}
-		req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/provider-update", config.ProviderConfig.HubAddress), bytes.NewBuffer(jsonData))
-		if err != nil {
-			failureCounter++
-			logger.ProviderLogger.LogErrorf("hub_sync", "Failed to create request to update provider data in hub - %s", err)
-			continue
+		if consecutiveFailures > 0 {
+			logger.ProviderLogger.LogInfof("hub_sync", "Updating provider data in hub works again after `%v` failed attempts", consecutiveFailures)
+			consecutiveFailures = 0
 		}
 
-		resp, err := client.Do(req)
-		if err != nil {
-			failureCounter++
-			logger.ProviderLogger.LogErrorf("hub_sync", "Failed to execute request to update provider data in hub, hub is probably down, current retry counter is `%v` - %s", failureCounter, err)
-			continue
+		if hubConfigVersion != config.AppliedConfigVersion() {
+			refreshConfigFromHub()
 		}
+	}
+}
 
-		if resp.StatusCode != 200 {
-			failureCounter++
-			logger.ProviderLogger.LogErrorf("hub_sync", "Executed request to update provider data in hub but it was not successful, current retry counter is `%v` - %s", failureCounter, err)
-			continue
-		}
-		failureCounter = 1
+// hubUpdateTimeout bounds a single device state update to the hub
+const hubUpdateTimeout = 5 * time.Second
+
+// refreshConfigFromHub fetches the provider configuration again after the hub
+// signalled a change. The device sync loop applies the new device configuration on
+// its next tick. A failure is only logged - the next hub update retries, because the
+// applied version still differs from the hub's.
+func refreshConfigFromHub() {
+	refreshCtx, cancelRefresh := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelRefresh()
+
+	providerRecordChanged, err := config.RefreshBootstrap(refreshCtx)
+	if err != nil {
+		logger.ProviderLogger.LogErrorf("hub_sync", "Failed to refresh provider configuration from hub - %s", err)
+		return
+	}
+	if providerRecordChanged {
+		// Provider-level settings (provided platforms, Appium setup, WebDriverAgent and so on)
+		// are wired during startup and cannot be swapped on a running provider
+		logger.ProviderLogger.LogWarn("hub_sync", "The provider configuration was changed in the hub, restart the provider to apply it")
 	}
 }
 
@@ -217,38 +230,6 @@ func createPlatformDevice(dbDevice *models.DBDevice) (PlatformDevice, error) {
 	sv, err := semver.NewVersion(dbDevice.OSVersion)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get semver for device `%s` - %s", dbDevice.UDID, err)
-	}
-
-	if config.ProviderConfig.SetupAppiumServers {
-		// Check if a capped Appium logs collection already exists for the current device
-		exists, err := db.GlobalMongoStore.CheckCollectionExistsWithDB("appium_logs_new", dbDevice.UDID)
-		if err != nil {
-			logger.ProviderLogger.LogWarnf("device_setup", "Could not check if device collection exists in `appium_logs_new` db, will attempt to create it either way - %s", err)
-		}
-
-		// If it doesn't exist - attempt to create it
-		if !exists {
-			err = db.GlobalMongoStore.CreateCappedCollectionWithDB("appium_logs_new", dbDevice.UDID, 30000, 30)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create capped Appium logs collection for device `%s` - %s", dbDevice.UDID, err)
-			}
-		}
-
-		// Create an index model and add it to the respective device Appium log collection
-		appiumCollectionIndexModel := mongo.IndexModel{
-			Keys: bson.D{
-				{
-					Key: "timestamp", Value: constants.SortAscending,
-				},
-				{
-					Key: "session_id", Value: constants.SortAscending,
-				},
-				{
-					Key: "sequenceNumber", Value: constants.SortAscending,
-				},
-			},
-		}
-		db.GlobalMongoStore.AddCollectionIndexWithDB("appium_logs_new", dbDevice.UDID, appiumCollectionIndexModel)
 	}
 
 	// Create logs directory for the device if it doesn't already exist
@@ -281,7 +262,7 @@ func createPlatformDevice(dbDevice *models.DBDevice) (PlatformDevice, error) {
 
 // When provider is started and respective devices are taken from the DB, we do the initial device data setup here
 func setupDevices() {
-	dbDevices := getDBProviderDevices()
+	dbDevices := getHubProviderDevices()
 	for _, dbDevice := range dbDevices {
 		if err := initializeDevice(dbDevice); err != nil {
 			logger.ProviderLogger.LogErrorf("device_setup", "setupDevices: device `%s` - %s", dbDevice.UDID, err)
@@ -366,7 +347,7 @@ func updateDevices() {
 	for {
 		select {
 		case <-ticker.C:
-			syncDevicesToDB()
+			syncDevicesFromHub()
 			connectedDevices := GetConnectedDevicesCommon()
 			if config.ProviderConfig.ProvideAndroidEmulators {
 				connectedDevices = reconcileAndroidEmulators(connectedDevices)
@@ -485,11 +466,8 @@ func setContext(platDev PlatformDevice) {
 	platDev.SetNewContext(ctx, cancelFunc)
 }
 
-func updateDeviceWithGlobalSettings(rcDev RemoteControllable) error {
-	globalSettings, err := db.GlobalMongoStore.GetGlobalStreamSettings()
-	if err != nil {
-		return fmt.Errorf("failed to get global stream settings: %v", err)
-	}
+func updateDeviceWithGlobalSettings(rcDev RemoteControllable) {
+	globalSettings := config.GlobalStreamSettings()
 
 	rcDev.SetStreamTargetFPS(globalSettings.TargetFPS)
 	rcDev.SetStreamJpegQuality(globalSettings.JpegQuality)
@@ -500,8 +478,6 @@ func updateDeviceWithGlobalSettings(rcDev RemoteControllable) error {
 	} else if rcDev.GetOS() == "ios" {
 		rcDev.SetStreamScalingFactor(globalSettings.ScalingFactoriOS)
 	}
-
-	return nil
 }
 
 func applyDeviceStreamSettings(rcDev RemoteControllable) error {
@@ -509,15 +485,11 @@ func applyDeviceStreamSettings(rcDev RemoteControllable) error {
 	defer common.MutexManager.StreamSettings.Unlock()
 	// Get the DeviceStreamSettings for the current device
 	udid := rcDev.GetUDID()
-	deviceStreamSettings, err := db.GlobalMongoStore.GetDeviceStreamSettings(udid)
+	deviceStreamSettings, hasOwnSettings := config.DeviceStreamSettings(udid)
 
-	if err != nil {
-		// If there's an error (including not found), update the device with global settings
-		err = updateDeviceWithGlobalSettings(rcDev)
-		if err != nil {
-			logger.ProviderLogger.LogErrorf("setupDevices", "Failed to update device `%s` with global settings: %v", udid, err)
-			return err
-		}
+	if !hasOwnSettings {
+		// The device has no stream settings of its own - use the global ones
+		updateDeviceWithGlobalSettings(rcDev)
 	} else {
 		// Apply the retrieved stream settings
 		rcDev.SetStreamTargetFPS(deviceStreamSettings.StreamTargetFPS)

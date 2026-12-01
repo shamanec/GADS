@@ -42,7 +42,9 @@ ANDROID_HOME=/root/.tools/android-sdk
 TIZEN_HOME=/root/.tools/tizen-studio
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 PROVIDER_NICKNAME=YOUR_PROVIDER_NICKNAME
-PROVIDER_MONGO_DB=YOUR_MONGO_DB_HOST:YOUR_MONGO_DB_PORT
+# The secret generated for this provider in the hub UI (Admin > Providers > edit provider > Generate secret).
+# The provider reads it from the environment, so it does not need to be passed as a flag.
+GADS_PROVIDER_SECRET=YOUR_PROVIDER_SECRET
 PROVIDER_HUB=YOUR_HUB_URL
 PROVIDER_LOG_LEVEL=debug
 ```
@@ -61,7 +63,7 @@ Group=root
 EnvironmentFile=/etc/sysconfig/gads
 Type=simple
 WorkingDirectory=/root/GADS  # Adjust this path if GADS is installed elsewhere
-ExecStart=/bin/bash -c 'trap "" SIGHUP; exec ./GADS provider --nickname=${PROVIDER_NICKNAME} --mongo-db=${PROVIDER_MONGO_DB} --hub=${PROVIDER_HUB} --log-level=${PROVIDER_LOG_LEVEL} >> /var/log/gads-provider.log 2>&1'
+ExecStart=/bin/bash -c 'trap "" SIGHUP; exec ./GADS provider --nickname=${PROVIDER_NICKNAME} --hub=${PROVIDER_HUB} --log-level=${PROVIDER_LOG_LEVEL} >> /var/log/gads-provider.log 2>&1'
 Restart=always
 RestartSec=5s
 KillSignal=SIGTERM

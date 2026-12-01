@@ -154,6 +154,42 @@ func (m *MongoStore) DownloadFileByID(fileID, downloadPath, localName string) er
 	return nil
 }
 
+// OpenFileByID opens a GridFS file identified by its hex ObjectID for streaming and
+// returns the reader together with the file size in bytes. The caller closes the reader.
+func (m *MongoStore) OpenFileByID(fileID string) (io.ReadCloser, int64, error) {
+	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	id, err := primitive.ObjectIDFromHex(fileID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("Failed to parse file id `%s` - %s", fileID, err)
+	}
+
+	downloadStream, err := bucket.OpenDownloadStream(id)
+	if err != nil {
+		return nil, 0, fmt.Errorf("Failed to open download stream from the GridFS bucket - %s", err)
+	}
+	return downloadStream, downloadStream.GetFile().Length, nil
+}
+
+// OpenFileByName opens the most recently uploaded GridFS file with the given name for
+// streaming and returns the reader together with the file size in bytes. The caller
+// closes the reader.
+func (m *MongoStore) OpenFileByName(fileName string) (io.ReadCloser, int64, error) {
+	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	downloadStream, err := bucket.OpenDownloadStreamByName(fileName)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%s is not present in MongoDB, have you uploaded it? - %s", fileName, err)
+	}
+	return downloadStream, downloadStream.GetFile().Length, nil
+}
+
 // DeleteFileByID removes a GridFS file identified by its hex ObjectID.
 func (m *MongoStore) DeleteFileByID(fileID string) error {
 	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)

@@ -17,27 +17,21 @@ import (
 	"os"
 	"sync"
 
-	"GADS/common/db"
+	"GADS/common/models"
 	"GADS/provider/config"
-
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 // Levels above slog.LevelError preserving logrus's fatal/panic level strings
-// in the log files and the MongoDB `logs` database.
+// in the log files and the logs stored by the hub.
 const (
 	LevelFatal = slog.LevelError + 4
 	LevelPanic = slog.LevelError + 8
 )
 
-// mongoRingSize is the number of log entries buffered in memory while the
-// MongoDB drainer catches up (e.g. during a lost Mongo connection). When the
-// buffer is full the oldest entry is evicted.
-const mongoRingSize = 2000
-
 type CustomLogger struct {
 	logger *slog.Logger
-	mongo  *mongoHandler
+	// Set when the logger also ships its records to the hub
+	hub *hubLogHandler
 }
 
 var logLevelMapping = map[string]slog.Level{
@@ -84,16 +78,16 @@ func (l CustomLogger) LogWarn(eventName string, message string) {
 
 func (l CustomLogger) LogFatal(eventName string, message string) {
 	l.log(LevelFatal, eventName, message)
-	if l.mongo != nil {
-		l.mongo.flush()
+	if l.hub != nil {
+		flushHubLogs()
 	}
 	os.Exit(1)
 }
 
 func (l CustomLogger) LogPanic(eventName string, message string) {
 	l.log(LevelPanic, eventName, message)
-	if l.mongo != nil {
-		l.mongo.flush()
+	if l.hub != nil {
+		flushHubLogs()
 	}
 	panic(message)
 }
@@ -123,7 +117,7 @@ func (l CustomLogger) LogPanicf(eventName string, format string, args ...any) {
 }
 
 // CreateCustomLogger creates a device-scoped logger writing JSON to the given
-// log file and asynchronously to the MongoDB `logs` database. Device loggers
+// log file and asynchronously to the hub, which stores it. Device loggers
 // do not mirror to stdout so a provider with many devices keeps a readable
 // terminal - device logs are available in the log file and through the UI.
 func CreateCustomLogger(logFilePath, collection string) (*CustomLogger, error) {
@@ -159,11 +153,11 @@ func createCustomLogger(logFilePath, collection string, mirrorStdout bool) (*Cus
 		},
 	})
 
-	mongoH := newMongoHandler(db.GlobalMongoStore.Client, db.GlobalMongoStore.Ctx, "logs", collection, level)
+	hubHandler := newHubLogHandler(collection, level)
 
 	return &CustomLogger{
-		logger: slog.New(multiHandler{jsonHandler, mongoH}),
-		mongo:  mongoH,
+		logger: slog.New(multiHandler{jsonHandler, hubHandler}),
+		hub:    hubHandler,
 	}, nil
 }
 
@@ -186,51 +180,28 @@ func levelString(l slog.Level) string {
 	}
 }
 
-type logEntry struct {
-	Level     string `bson:"level"`
-	Message   string `bson:"message"`
-	Timestamp int64  `bson:"timestamp"`
-	Host      string `bson:"host"`
-	EventName string `bson:"eventname"`
-}
-
-// mongoHandler is a slog.Handler that stores each record in the MongoDB
-// `logs` database. Records are buffered in a ring and inserted by a drainer
-// goroutine so logging calls do not block on Mongo latency. Fatal/panic
-// records are inserted synchronously because the process exits or unwinds
-// immediately after the log call.
-type mongoHandler struct {
-	client     *mongo.Client
-	ctx        context.Context
-	db         string
+// hubLogHandler is a slog.Handler that hands each record to the hub log shipper,
+// which stores it through the hub. Records are buffered and sent in batches by a
+// background goroutine so logging calls never block on the network. Fatal/panic
+// records are followed by a synchronous flush (see LogFatal/LogPanic) because the
+// process exits or unwinds immediately after the log call.
+type hubLogHandler struct {
+	// Name the logs are stored under - the provider nickname or a device UDID
 	collection string
 	level      slog.Level
 	attrs      []slog.Attr
-
-	ring   *ring
-	wakeCh chan struct{}
 }
 
-func newMongoHandler(client *mongo.Client, ctx context.Context, db, collection string, level slog.Level) *mongoHandler {
-	h := &mongoHandler{
-		client:     client,
-		ctx:        ctx,
-		db:         db,
-		collection: collection,
-		level:      level,
-		ring:       newRing(mongoRingSize),
-		wakeCh:     make(chan struct{}, 1),
-	}
-	go h.drain()
-	return h
+func newHubLogHandler(collection string, level slog.Level) *hubLogHandler {
+	return &hubLogHandler{collection: collection, level: level}
 }
 
-func (h *mongoHandler) Enabled(_ context.Context, level slog.Level) bool {
+func (h *hubLogHandler) Enabled(_ context.Context, level slog.Level) bool {
 	return level >= h.level
 }
 
-func (h *mongoHandler) Handle(_ context.Context, r slog.Record) error {
-	entry := logEntry{
+func (h *hubLogHandler) Handle(_ context.Context, r slog.Record) error {
+	providerLog := models.ProviderLog{
 		Level:     levelString(r.Level),
 		Message:   r.Message,
 		Timestamp: r.Time.UnixMilli(),
@@ -239,7 +210,7 @@ func (h *mongoHandler) Handle(_ context.Context, r slog.Record) error {
 	}
 	apply := func(a slog.Attr) {
 		if a.Key == "event" {
-			entry.EventName = a.Value.String()
+			providerLog.EventName = a.Value.String()
 		}
 	}
 	for _, a := range h.attrs {
@@ -247,51 +218,18 @@ func (h *mongoHandler) Handle(_ context.Context, r slog.Record) error {
 	}
 	r.Attrs(func(a slog.Attr) bool { apply(a); return true })
 
-	if r.Level >= LevelFatal {
-		return h.insert(entry)
-	}
-
-	h.ring.push(entry)
-	select {
-	case h.wakeCh <- struct{}{}:
-	default:
-	}
+	hubShipper().enqueue(shippedLog{collection: h.collection, providerLog: &providerLog})
 	return nil
 }
 
-func (h *mongoHandler) WithAttrs(as []slog.Attr) slog.Handler {
+func (h *hubLogHandler) WithAttrs(as []slog.Attr) slog.Handler {
 	out := *h
 	out.attrs = append(append([]slog.Attr(nil), h.attrs...), as...)
 	return &out
 }
 
-func (h *mongoHandler) WithGroup(name string) slog.Handler {
+func (h *hubLogHandler) WithGroup(name string) slog.Handler {
 	return h
-}
-
-func (h *mongoHandler) drain() {
-	for range h.wakeCh {
-		h.flush()
-	}
-}
-
-// flush inserts all currently buffered entries into MongoDB.
-func (h *mongoHandler) flush() {
-	for {
-		entry, ok := h.ring.pop()
-		if !ok {
-			return
-		}
-		h.insert(entry)
-	}
-}
-
-func (h *mongoHandler) insert(entry logEntry) error {
-	_, err := h.client.Database(h.db).Collection(h.collection).InsertOne(h.ctx, entry)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "MongoDB log handler failed to insert log - %s\n", err)
-	}
-	return err
 }
 
 // multiHandler fans a record out to all handlers. Errors from any handler are
@@ -339,7 +277,7 @@ func (m multiHandler) WithGroup(name string) slog.Handler {
 // evicts the oldest entry to make room.
 type ring struct {
 	mu   sync.Mutex
-	data []logEntry
+	data []shippedLog
 	head int
 	tail int
 	size int
@@ -347,10 +285,25 @@ type ring struct {
 }
 
 func newRing(capacity int) *ring {
-	return &ring{data: make([]logEntry, capacity), cap: capacity}
+	return &ring{data: make([]shippedLog, capacity), cap: capacity}
 }
 
-func (r *ring) push(entry logEntry) {
+// pushFront puts an entry back at the head of the buffer, ahead of everything
+// queued since it was popped. It reports false when the buffer is full - newer
+// entries filled it in the meantime and the returned entry is the one to lose.
+func (r *ring) pushFront(entry shippedLog) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.size == r.cap {
+		return false
+	}
+	r.head = (r.head - 1 + r.cap) % r.cap
+	r.data[r.head] = entry
+	r.size++
+	return true
+}
+
+func (r *ring) push(entry shippedLog) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.size == r.cap {
@@ -363,13 +316,15 @@ func (r *ring) push(entry logEntry) {
 	r.size++
 }
 
-func (r *ring) pop() (logEntry, bool) {
+func (r *ring) pop() (shippedLog, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.size == 0 {
-		return logEntry{}, false
+		return shippedLog{}, false
 	}
 	entry := r.data[r.head]
+	// Release the log the slot points to
+	r.data[r.head] = shippedLog{}
 	r.head = (r.head + 1) % r.cap
 	r.size--
 	return entry, true

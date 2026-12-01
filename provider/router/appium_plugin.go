@@ -2,9 +2,9 @@ package router
 
 import (
 	"GADS/common/api"
-	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/provider/devices"
+	"GADS/provider/logger"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,11 +25,14 @@ func AppiumPluginLog(c *gin.Context) {
 			return
 		}
 
-		// Unmarshal into a struct suitable to insert in Mongo
 		var appiumPluginLog models.AppiumPluginLog
-		err = json.Unmarshal(body, &appiumPluginLog)
+		if err = json.Unmarshal(body, &appiumPluginLog); err != nil {
+			api.BadRequest(c, fmt.Sprintf("Invalid log payload - %s", err))
+			return
+		}
 
-		db.GlobalMongoStore.AddAppiumLog(udid, appiumPluginLog)
+		// Queued and sent to the hub in batches - the plugin does not wait for storage
+		logger.ShipAppiumLog(udid, appiumPluginLog)
 		api.OKMessage(c, "Logged successfully")
 		return
 	}

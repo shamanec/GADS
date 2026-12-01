@@ -1551,25 +1551,42 @@ func syncDeviceFields(target *devices.LocalHubDevice, source *models.ProviderDev
 // @Accept       json
 // @Produce      json
 // @Param        providerData  body      models.ProviderData  true  "Provider device data"
-// @Success      200           {object}  models.SuccessResponse
+// @Success      200           {object}  models.ProviderUpdateResult
 // @Router       /provider-update [post]
 func ProviderUpdate(c *gin.Context) {
-	bodyBytes, err := io.ReadAll(c.Request.Body)
-	defer c.Request.Body.Close()
-	if err != nil {
-		// handle error if needed
-	}
+	// The sender is whoever authenticated - the nickname in the payload is not trusted
+	providerNickname := auth.AuthenticatedProviderNickname(c)
 
 	var providerDeviceData models.ProviderData
+	if err := c.ShouldBindJSON(&providerDeviceData); err != nil {
+		api.BadRequest(c, "Invalid provider update payload")
+		return
+	}
 
-	err = json.Unmarshal(bodyBytes, &providerDeviceData)
-	if err != nil {
-		// handle error if needed
+	// Receiving an update is the proof the provider is alive
+	if err := touchProviderLastUpdated(providerNickname); err != nil {
+		slog.Warn(fmt.Sprintf("Failed to update last seen timestamp of provider `%s` - %s", providerNickname, err))
 	}
 
 	for i := range providerDeviceData.DeviceData {
 		providerDevice := &providerDeviceData.DeviceData[i]
+		// An ephemeral device is described entirely by the payload, so pin its
+		// owner to the authenticated provider before it reaches the store
+		if providerDevice.EphemeralDevice != nil {
+			providerDevice.EphemeralDevice.Provider = providerNickname
+		}
+
 		hubDevice, ok := devices.HubDeviceStore.Get(providerDevice.UDID)
+		if ok {
+			// A provider may only report on its own devices
+			hubDevice.Mu.RLock()
+			ownedBySender := hubDevice.Device.Provider == providerNickname
+			hubDevice.Mu.RUnlock()
+			if !ownedBySender {
+				continue
+			}
+		}
+
 		if !ok {
 			// Ephemeral devices have no DB record, so the store entry is created
 			// from the provider payload instead of the DB reconciliation loop
@@ -1607,7 +1624,15 @@ func ProviderUpdate(c *gin.Context) {
 		}
 	}
 
-	api.OKMessage(c, "Provider data updated in hub")
+	api.OK(c, "Provider data updated in hub", models.ProviderUpdateResult{
+		ConfigVersion: providerConfigVersion.Load(),
+	})
+}
+
+// touchProviderLastUpdated records that a provider was just heard from.
+// A variable so tests can run the update handler without a database.
+var touchProviderLastUpdated = func(providerNickname string) error {
+	return db.GlobalMongoStore.UpdateProviderTimestamp(providerNickname)
 }
 
 // GetUsers godoc
