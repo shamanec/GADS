@@ -2,7 +2,6 @@ package utils
 
 import (
 	"GADS/common/auth"
-	"GADS/common/db"
 	"GADS/provider/config"
 	"GADS/provider/logger"
 	"fmt"
@@ -15,10 +14,9 @@ func GenerateWebRTCConfig() webrtc.Configuration {
 		{URLs: []string{"stun:stun.l.google.com:19302"}},
 	}
 
-	turnConfig, err := db.GlobalMongoStore.GetTURNConfig()
+	// The TURN settings come from the configuration the provider fetched from the hub
+	turnConfig := config.TURNConfig()
 	switch {
-	case err != nil:
-		logger.ProviderLogger.LogWarn("webrtc_config", fmt.Sprintf("TURN config unavailable, WebRTC will use STUN only - %v", err))
 	case !turnConfig.Enabled:
 		logger.ProviderLogger.LogWarn("webrtc_config", "TURN disabled in config, WebRTC will use STUN only")
 	case turnConfig.Server == "" || turnConfig.SharedSecret == "":

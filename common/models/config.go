@@ -51,7 +51,9 @@ type ProviderBootstrap struct {
 	GlobalStreamSettings StreamSettings `json:"global_stream_settings"`
 	// Per-device stream setting overrides keyed by UDID - devices without an entry use the global settings
 	DeviceStreamSettings map[string]DeviceStreamSettings `json:"device_stream_settings"`
-	ConfigVersion        int64                           `json:"config_version"`
+	// TURN relay settings the provider uses to build the ICE servers of its WebRTC streams
+	TURNConfig    TURNConfig `json:"turn_config"`
+	ConfigVersion int64      `json:"config_version"`
 }
 
 // ProviderUpdateResult is the hub response to a `/provider-update` request.

@@ -132,6 +132,13 @@ func GlobalStreamSettings() models.StreamSettings {
 	return bootstrap.GlobalStreamSettings
 }
 
+// TURNConfig returns the TURN relay settings configured in the hub.
+func TURNConfig() models.TURNConfig {
+	bootstrapMutex.RLock()
+	defer bootstrapMutex.RUnlock()
+	return bootstrap.TURNConfig
+}
+
 // DeviceStreamSettings returns the stream settings saved for a specific device, if any.
 func DeviceStreamSettings(udid string) (models.DeviceStreamSettings, bool) {
 	bootstrapMutex.RLock()

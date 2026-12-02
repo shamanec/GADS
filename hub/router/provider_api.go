@@ -155,7 +155,15 @@ func GetProviderBootstrap(c *gin.Context) {
 		return
 	}
 
+	// Providers build their WebRTC ICE servers from the TURN settings - they have no database to read them from
+	turnConfig, err := db.GlobalMongoStore.GetTURNConfig()
+	if err != nil {
+		api.InternalError(c, fmt.Sprintf("Failed to get TURN config - %s", err))
+		return
+	}
+
 	api.OK(c, "Provider configuration", models.ProviderBootstrap{
+		TURNConfig:           turnConfig,
 		Provider:             provider,
 		Devices:              providerDevices,
 		DefaultWorkspaceID:   defaultWorkspace.ID,
