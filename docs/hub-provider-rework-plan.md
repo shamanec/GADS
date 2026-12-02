@@ -1,8 +1,8 @@
 # Hub ↔ provider communication rework — implementation plan
 
-Status: **Phases 1 and 2 implemented on `feature/agnostic-provider-comms`** (Phase 1 committed as `ce417b448`, Phase 2 uncommitted as of 2026-12-01). **Phases 3–4 not started.** Written against commit `21b16f0a5` (`develop`). The `file:line` references in §3–§5 describe the code before the work started and no longer match; re-verify before Phase 3.
+Status: **Phases 1, 2 and 3 implemented on `feature/agnostic-provider-comms`** (Phase 1 committed as `ce417b448`, Phase 2 as `3df478881`, Phase 3 uncommitted as of 2026-12-02). **Phase 4 not started.** Written against commit `21b16f0a5` (`develop`). The `file:line` references in §3–§6 describe the code before the work started and no longer match.
 
-See §4.7 and §5.8 for what Phases 1 and 2 actually shipped and where they deviate from the plan.
+See §4.7, §5.8 and §6.7 for what each phase actually shipped and where it deviates from the plan.
 
 ## 1. Goal
 
@@ -551,6 +551,51 @@ Cut-over release: the hub runs on SQLite only and `--mongo-db` is removed from t
 ### 6.6 Docs
 
 `README.md`, `docs/hub.md`, service docs: remove MongoDB setup, document `--data-dir`, backup (stop the hub and copy the directory, or `VACUUM INTO`), and the migration steps.
+
+### 6.7 As implemented
+
+Implemented 2026-12-02. The hub runs on SQLite only; MongoDB is read once by `GADS migrate-mongo`.
+
+**Deviation from §6.1–§6.2, agreed before starting:** no Mongo-side refactor, no `db.Store` interface and no second (Mongo) implementation. `common/db` was rewritten in place as a concrete SQLite `*db.Store` (`db.GlobalStore`), and the importer reads the old collections with the raw driver. The Mongo driver is now imported only by `hub/mongoimport`; the provider links neither MongoDB nor SQLite.
+
+What exists:
+
+- `common/db/store.go` — `Open(dataDir)`, `InitStore`, `Exists`, `ErrNotFound`, `ErrAlreadyExists`, `NewID` (24 hex characters), `SQL()`, `Done()`.
+- `common/db/schema.go` — ordered migration scripts for `gads.db` and `gads-logs.db`, recorded in `schema_migrations`. Append new scripts, never edit a released one.
+- `common/db/records.go` — records are stored as JSON using the `json` tags. A field tagged `bson:"-"` is treated as runtime state and zeroed before writing; the `bson` tags stay on the models for that and for the importer.
+- Fields hidden from JSON (`json:"-"`) get their own columns: provider `secret_hash`, client credential `client_secret` and `secret_lookup`, audit log `previous_key` and `new_key`.
+- `common/db/events.go` — the event bus of §6.3. Consumers: `hub/devices.GetLatestDBDevices` (wakes on `devices`/`providers` events, still ticks every second because ephemeral device expiry depends on time) and `router.WatchProviderConfigChanges` (bumps the provider config version on `devices`, `providers`, `settings`, `workspaces` events). The admin-request middleware that used to bump the version is removed.
+- `common/db/log.go` — a trimmer runs every minute and keeps the newest 30,000 entries per provider-log collection and per device's Appium logs.
+- `common/db/file.go` — file contents in `<data-dir>/files/<id>`, written to a temporary name and renamed; ids are validated before being used in a path.
+- `hub/auth/secretstore.go`, `secretaudit.go` — JWT secret keys and their audit log on `*sql.DB` (`db.GlobalStore.SQL()`); ids are strings.
+- `hub/mongoimport` and the `migrate-mongo` command (`--mongo-db`, `--data-dir`, `--dry-run`, `--force`). `--force` deletes `gads.db` and `files/` in the data folder and keeps `gads-logs.db`.
+- Hub flag `--data-dir` (default `./gads-data`). `--mongo-db` is still accepted: with an empty data folder the hub refuses to start and points to `migrate-mongo`; otherwise it warns and ignores the flag. This settles open item 4.
+
+Simplifications against §6.2:
+
+- One connection pool per database with `_txlock=immediate` and `busy_timeout=5000`, instead of a single write handle plus a read pool. The concurrency test (50 writers, 8 readers, race detector) passes with it.
+- Migration scripts are Go string constants, not embedded `.sql` files.
+- `workspaces` has plain columns and no JSON `data` column.
+
+Behaviour changes:
+
+- `WorkspaceHasUsers` now really checks user assignments. The Mongo query filtered on a field users do not have and always returned false, so a workspace with users could be deleted.
+- The secret key audit filter `user_id` now matches the stored username; before it matched nothing.
+- Updating a custom action that does not exist returns 404 instead of 200.
+- Startup migration `InitializeProviderSetupAppiumServers` is gone; the importer applies it (a provider document without `setup_appium_servers` is imported with `true`).
+- Custom action parameters are always decoded as `float64` (JSON) instead of a mix of BSON integer and float types.
+
+Verified:
+
+- `common/db/store_test.go` covers every entity, events, log trimming, file handling and concurrent access; the secret key tests in `hub/auth` now run on SQLite instead of needing a MongoDB on localhost.
+- Live: imported a real development MongoDB (22 workspaces, 7 devices, 21 files / 118 MB) — every table count and the total file size matched; a hub on the imported folder accepted the existing admin login and a provider secret, served every admin read endpoint, and a real provider process connected, tunnelled and shipped logs.
+
+Not done / not verified:
+
+- No automated test for `hub/mongoimport` (it needs a MongoDB); it was verified by the live run only.
+- Generated Swagger files (`docs/docs.go` etc.) were not regenerated after the endpoint description edits.
+- Not run with real devices or looked at in a browser on SQLite.
+- The Mongo driver is still a module dependency because of `migrate-mongo`; remove the command and the dependency a few releases later.
 
 ## 7. Phase 4 — JPEG over a WebRTC data channel
 

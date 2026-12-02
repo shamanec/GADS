@@ -24,6 +24,7 @@ import (
 	"GADS/hub/devices"
 	"GADS/hub/router"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -34,8 +35,6 @@ import (
 	"log/slog"
 
 	"github.com/spf13/pflag"
-
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFiles embed.FS) {
@@ -48,8 +47,21 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	fmt.Printf("Running hub version `%s`\n", appVersion)
 	fmt.Printf("UI accessible on http://%s:%v. You can change the address and port with the --host-address and --port flags\n", hostAddress, port)
 
-	mongoDB, _ := flags.GetString("mongo-db")
-	fmt.Printf("Using MongoDB instance on %s. You can change the instance with the --mongo-db flag\n", mongoDB)
+	dataDir, _ := flags.GetString("data-dir")
+	fmt.Printf("Storing data in `%s`. You can change the folder with the --data-dir flag\n", dataDir)
+
+	// The hub stores its data in the data folder and no longer connects to MongoDB.
+	// Someone still passing --mongo-db is upgrading from a MongoDB based version: starting
+	// with an empty data folder would silently look like all configuration was lost
+	if flags.Changed("mongo-db") {
+		if !db.Exists(dataDir) {
+			slog.Error(fmt.Sprintf("The hub no longer uses MongoDB and the data folder `%s` holds no data yet. "+
+				"Import your existing data first with `GADS migrate-mongo --mongo-db=<address> --data-dir=%s`, "+
+				"or remove the --mongo-db flag to start with a fresh installation", dataDir, dataDir))
+			os.Exit(1)
+		}
+		slog.Warn("The --mongo-db flag is deprecated and ignored - the hub stores its data in the --data-dir folder, remove the flag")
+	}
 
 	authEnabled, _ := flags.GetBool("auth")
 	fmt.Printf("Auth enabled: %v. You can enable/disable authentication on hub endpoints with the --auth flag\n", authEnabled)
@@ -98,7 +110,7 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	hubConfig := models.HubConfig{
 		HostAddress:        hostAddress,
 		Port:               port,
-		MongoDB:            mongoDB,
+		DataDir:            dataDir,
 		OSTempDir:          osTempDir,
 		FilesTempDir:       filesTempDir,
 		OS:                 runtime.GOOS,
@@ -109,18 +121,21 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	// Set the global config for other hub packages to use
 	config.GlobalHubConfig = &hubConfig
 
-	db.InitMongo(mongoDB, "gads")
-	defer db.GlobalMongoStore.Close()
-	router.InitGridStore(db.GlobalMongoStore)
+	if err := db.InitStore(dataDir); err != nil {
+		slog.Error(fmt.Sprintf("Failed to open the data folder `%s` - %s", dataDir, err))
+		os.Exit(1)
+	}
+	defer db.GlobalStore.Close()
+	router.InitGridStore(db.GlobalStore)
 
 	// Update existing devices with new stream type property
-	err := db.GlobalMongoStore.EnsureDevicesHaveStreamType()
+	err := db.GlobalStore.EnsureDevicesHaveStreamType()
 	if err != nil {
 		fmt.Println("Failed updating device stream types " + err.Error())
 	}
 
 	// Initialize the secret key cache
-	secretStore := auth.NewSecretStore(db.GlobalMongoStore.GetDefaultDatabase())
+	secretStore := auth.NewSecretStore(db.GlobalStore.SQL())
 	err = auth.InitSecretCache(secretStore, 5*time.Minute)
 	if err != nil {
 		slog.Error(fmt.Sprintf("Failed to initialize secret key cache: %v", err))
@@ -128,46 +143,36 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	}
 
 	devices.InitHubDevicesData()
-	// Start a goroutine that continuously gets the latest devices data from MongoDB
+	// Start a goroutine that keeps the in-memory devices in step with the registered devices
 	go devices.GetLatestDBDevices()
+	// Start a goroutine that tells providers to re-fetch their configuration when it changes
+	go router.WatchProviderConfigChanges(db.GlobalStore)
 	// Start a goroutine to clean hanging grid sessions
 	go router.UpdateExpiredGridSessions()
 	// Start a goroutine to drop authentication sessions nobody uses anymore
 	go auth.SweepExpiredSessions()
 
-	err = db.GlobalMongoStore.AddAdminUserIfMissing()
+	err = db.GlobalStore.AddAdminUserIfMissing()
 	if err != nil {
 		slog.Error(fmt.Sprintf("Failed adding admin user on start - %s", err))
 		os.Exit(1)
 	}
 
-	// Create database indexes for client credentials
-	err = db.GlobalMongoStore.CreateClientCredentialIndexes()
-	if err != nil {
-		slog.Warn(fmt.Sprintf("Failed to create client credential indexes - %s", err))
-	}
-
-	// Create database indexes for user favorite actions
-	err = db.GlobalMongoStore.CreateUserFavoriteActionIndexes()
-	if err != nil {
-		slog.Warn(fmt.Sprintf("Failed to create user favorite action indexes - %s", err))
-	}
-
-	_, err = db.GlobalMongoStore.GetGlobalStreamSettings()
+	_, err = db.GlobalStore.GetGlobalStreamSettings()
 	if err != nil {
 		slog.Error(fmt.Sprintf("Failed to get/update global stream settings - %s", err))
 		os.Exit(1)
 	}
 
 	// Get the default tenant
-	defaultTenant, err := db.GlobalMongoStore.GetOrCreateDefaultTenant()
+	defaultTenant, err := db.GlobalStore.GetOrCreateDefaultTenant()
 	if err != nil {
 		slog.Error(fmt.Sprintf("Failed to get default tenant - %s", err))
 		os.Exit(1)
 	}
 
 	// Check if the default workspace exists
-	defaultWorkspace, err := db.GlobalMongoStore.GetDefaultWorkspace()
+	defaultWorkspace, err := db.GlobalStore.GetDefaultWorkspace()
 	if err != nil {
 		// Create default workspace if none exist
 		defaultWorkspace = models.Workspace{
@@ -176,7 +181,7 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 			IsDefault:   true,
 			Tenant:      defaultTenant,
 		}
-		err := db.GlobalMongoStore.AddWorkspace(&defaultWorkspace)
+		err := db.GlobalStore.AddWorkspace(&defaultWorkspace)
 		if err != nil {
 			slog.Error(fmt.Sprintf("Failed to create default workspace - %s", err))
 			os.Exit(1)
@@ -184,14 +189,14 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	} else if defaultWorkspace.Tenant == "" {
 		// Update existing default workspace to have tenant if missing
 		defaultWorkspace.Tenant = defaultTenant
-		err := db.GlobalMongoStore.UpdateWorkspace(&defaultWorkspace)
+		err := db.GlobalStore.UpdateWorkspace(&defaultWorkspace)
 		if err != nil {
 			slog.Info(fmt.Sprintf("Failed to update default workspace with tenant - %s", err))
 		}
 	}
 
 	// Associate users to default workspace if needed
-	users, _ := db.GlobalMongoStore.GetUsers()
+	users, _ := db.GlobalStore.GetUsers()
 	for _, user := range users {
 		// Skip admin users as they have access to all workspaces
 		if user.Role == "admin" {
@@ -200,7 +205,7 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 
 		// If user has no workspaces at all then associate them with default workspace
 		if len(user.WorkspaceIDs) == 0 {
-			err := db.GlobalMongoStore.UpdateUserWorkspaces(user.Username, []string{defaultWorkspace.ID})
+			err := db.GlobalStore.UpdateUserWorkspaces(user.Username, []string{defaultWorkspace.ID})
 			if err != nil {
 				slog.Info(fmt.Sprintf("Failed to associate user %s with default workspace - %s", user.Username, err))
 				continue
@@ -209,12 +214,12 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	}
 
 	// Associate devices to default workspace if needed
-	devices, _ := db.GlobalMongoStore.GetDevices()
+	devices, _ := db.GlobalStore.GetDevices()
 	for _, device := range devices {
 		// If device has no workspace at all associate with the default workspace
 		if device.WorkspaceID == "" {
 			device.WorkspaceID = defaultWorkspace.ID
-			err := db.GlobalMongoStore.AddOrUpdateDevice(&device)
+			err := db.GlobalStore.AddOrUpdateDevice(&device)
 			if err != nil {
 				slog.Info(fmt.Sprintf("Failed to associate device %s with default workspace - %s", device.UDID, err))
 				continue
@@ -222,10 +227,10 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 		} else {
 			// If device has a workspace but it does not exist (for example it was default but default was deleted)
 			// Then associate them with default workspace
-			_, err := db.GlobalMongoStore.GetWorkspaceByID(device.WorkspaceID)
-			if err != nil && err == mongo.ErrNoDocuments {
+			_, err := db.GlobalStore.GetWorkspaceByID(device.WorkspaceID)
+			if errors.Is(err, db.ErrNotFound) {
 				device.WorkspaceID = defaultWorkspace.ID
-				err := db.GlobalMongoStore.AddOrUpdateDevice(&device)
+				err := db.GlobalStore.AddOrUpdateDevice(&device)
 				if err != nil {
 					slog.Info(fmt.Sprintf("Failed to associate device %s with default workspace - %s", device.UDID, err))
 					continue
@@ -235,11 +240,11 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	}
 
 	// Update all workspaces without tenant to use default tenant
-	workspaces, _ := db.GlobalMongoStore.GetWorkspaces()
+	workspaces, _ := db.GlobalStore.GetWorkspaces()
 	for _, workspace := range workspaces {
 		if workspace.Tenant == "" {
 			workspace.Tenant = defaultTenant
-			err := db.GlobalMongoStore.UpdateWorkspace(&workspace)
+			err := db.GlobalStore.UpdateWorkspace(&workspace)
 			if err != nil {
 				slog.Info(fmt.Sprintf("Failed to update workspace %s with default tenant - %s", workspace.Name, err))
 				continue
@@ -251,14 +256,6 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	if err != nil {
 		slog.Error(fmt.Sprintf("Failed to unpack resource files in folder `%s` - %s", filesTempDir, err))
 		os.Exit(1)
-	}
-
-	modifiedCount, err := db.GlobalMongoStore.InitializeProviderSetupAppiumServers()
-	if err != nil {
-		slog.Warn(fmt.Sprintf("Failed to update provider configurations to include the new `setup_appium_servers` property, make sure to update them by hand through Admin UI - %s", err.Error()))
-	}
-	if modifiedCount > 0 {
-		slog.Info(fmt.Sprintf("Updated %d provider documents to include `setup_appium_servers: true` property", modifiedCount))
 	}
 
 	// Configure Swagger documentation

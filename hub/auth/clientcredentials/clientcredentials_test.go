@@ -15,8 +15,6 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson"
 )
 
 // MockCredentialStore implements a simple mock for testing
@@ -96,7 +94,7 @@ func (m *MockCredentialStore) GetClientCredentialsByTenant(tenant string) ([]mod
 	return result, nil
 }
 
-func (m *MockCredentialStore) UpdateClientCredential(clientID string, updates bson.M) error {
+func (m *MockCredentialStore) UpdateClientCredential(clientID, name, description string) error {
 	if m.shouldError {
 		return errors.New("mock error")
 	}
@@ -106,12 +104,8 @@ func (m *MockCredentialStore) UpdateClientCredential(clientID string, updates bs
 		return errors.New("credential not found")
 	}
 
-	if name, ok := updates["name"].(string); ok {
-		credential.Name = name
-	}
-	if description, ok := updates["description"].(string); ok {
-		credential.Description = description
-	}
+	credential.Name = name
+	credential.Description = description
 
 	m.credentials[clientID] = credential
 	return nil

@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/hub/auth"
 	"GADS/hub/devices"
@@ -159,38 +161,40 @@ func TestProviderUpdateReturnsConfigVersion(t *testing.T) {
 	assert.NotZero(t, response.Result.ConfigVersion)
 }
 
-func TestProviderConfigVersionMiddleware(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+func TestWatchProviderConfigChanges(t *testing.T) {
+	store, err := db.Open(t.TempDir())
+	require.NoError(t, err)
 
-	router := gin.New()
-	router.Use(providerConfigVersionMiddleware())
-	router.GET("/admin/devices", func(c *gin.Context) { c.Status(http.StatusOK) })
-	router.PUT("/admin/device", func(c *gin.Context) { c.Status(http.StatusOK) })
-	router.POST("/admin/device", func(c *gin.Context) { c.Status(http.StatusBadRequest) })
-	router.POST("/devices/control/:udid/lock", func(c *gin.Context) { c.Status(http.StatusOK) })
+	watcherStopped := make(chan struct{})
+	go func() {
+		WatchProviderConfigChanges(store)
+		close(watcherStopped)
+	}()
 
-	tests := []struct {
-		name     string
-		method   string
-		path     string
-		wantBump bool
-	}{
-		{name: "successful admin change", method: http.MethodPut, path: "/admin/device", wantBump: true},
-		{name: "admin read", method: http.MethodGet, path: "/admin/devices", wantBump: false},
-		{name: "rejected admin change", method: http.MethodPost, path: "/admin/device", wantBump: false},
-		{name: "change outside admin endpoints", method: http.MethodPost, path: "/devices/control/abc/lock", wantBump: false},
+	// The watcher subscribes asynchronously - repeat the change until the version moves
+	versionBefore := providerConfigVersion.Load()
+	versionBumped := false
+	for attempt := 0; attempt < 200 && !versionBumped; attempt++ {
+		require.NoError(t, store.AddOrUpdateDevice(&models.DBDevice{UDID: "device-1", Provider: "provider-1"}))
+		time.Sleep(10 * time.Millisecond)
+		versionBumped = providerConfigVersion.Load() > versionBefore
 	}
+	require.True(t, versionBumped, "a device change must bump the provider config version")
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			versionBefore := providerConfigVersion.Load()
-			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(test.method, test.path, nil))
+	// A provider reporting in every second must not make every provider re-fetch its
+	// configuration. Let the events of the writes above drain before comparing versions
+	require.NoError(t, store.AddOrUpdateProvider(models.Provider{Nickname: "provider-1"}))
+	time.Sleep(100 * time.Millisecond)
+	versionBeforeTimestamp := providerConfigVersion.Load()
+	require.NoError(t, store.UpdateProviderTimestamp("provider-1"))
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, versionBeforeTimestamp, providerConfigVersion.Load(), "a provider timestamp update must not bump the version")
 
-			if test.wantBump {
-				assert.Greater(t, providerConfigVersion.Load(), versionBefore)
-			} else {
-				assert.Equal(t, versionBefore, providerConfigVersion.Load())
-			}
-		})
+	// Closing the store stops the watcher
+	require.NoError(t, store.Close())
+	select {
+	case <-watcherStopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the watcher did not stop when the store was closed")
 	}
 }

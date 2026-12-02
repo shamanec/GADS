@@ -16,7 +16,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/stretchr/testify/assert"
-	"go.mongodb.org/mongo-driver/bson/primitive"
+
+	"GADS/common/db"
 )
 
 // Mock implementation of SecretStore for testing
@@ -31,7 +32,7 @@ func NewMockSecretStore() *MockSecretStore {
 }
 
 func (m *MockSecretStore) AddSecretKey(secretKey *SecretKey, username, justification string) error {
-	secretKey.ID = primitive.NewObjectID()
+	secretKey.ID = db.NewID()
 	m.keys[secretKey.Origin] = secretKey
 	return nil
 }
@@ -60,7 +61,7 @@ func (m *MockSecretStore) GetAllSecretKeys() ([]*SecretKey, error) {
 	return keys, nil
 }
 
-func (m *MockSecretStore) GetSecretKeyByID(id primitive.ObjectID) (*SecretKey, error) {
+func (m *MockSecretStore) GetSecretKeyByID(id string) (*SecretKey, error) {
 	for _, key := range m.keys {
 		if key.ID == id {
 			return key, nil
@@ -74,7 +75,7 @@ func (m *MockSecretStore) UpdateSecretKey(secretKey *SecretKey, username, justif
 	return nil
 }
 
-func (m *MockSecretStore) DisableSecretKey(id primitive.ObjectID, username, justification string) error {
+func (m *MockSecretStore) DisableSecretKey(id string, username, justification string) error {
 	for _, key := range m.keys {
 		if key.ID == id {
 			if key.IsDefault {
@@ -87,11 +88,6 @@ func (m *MockSecretStore) DisableSecretKey(id primitive.ObjectID, username, just
 		}
 	}
 	return ErrSecretKeyNotFound
-}
-
-func (m *MockSecretStore) ensureNoOtherDefaultKeys(exceptID ...primitive.ObjectID) error {
-	// No need to implement for tests
-	return nil
 }
 
 func setupTestSecretCache() *SecretCache {

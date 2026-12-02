@@ -51,7 +51,7 @@ func CreateClientCredential(c *gin.Context) {
 		return
 	}
 
-	store := db.GlobalMongoStore
+	store := db.GlobalStore
 	credential, err := clientcredentials.CreateCredential(
 		context.Background(),
 		store,
@@ -101,7 +101,7 @@ func ListClientCredentials(c *gin.Context) {
 		tenantStr = tenant.(string)
 	}
 
-	store := db.GlobalMongoStore
+	store := db.GlobalStore
 	credentials, err := clientcredentials.ListCredentials(
 		context.Background(),
 		store,
@@ -169,7 +169,7 @@ func GetClientCredential(c *gin.Context) {
 		return
 	}
 
-	store := db.GlobalMongoStore
+	store := db.GlobalStore
 	credential, err := clientcredentials.GetCredential(
 		context.Background(),
 		store,
@@ -242,7 +242,7 @@ func UpdateClientCredential(c *gin.Context) {
 		return
 	}
 
-	store := db.GlobalMongoStore
+	store := db.GlobalStore
 	err := clientcredentials.UpdateCredential(
 		context.Background(),
 		store,
@@ -321,7 +321,7 @@ func RevokeClientCredential(c *gin.Context) {
 		return
 	}
 
-	store := db.GlobalMongoStore
+	store := db.GlobalStore
 	err := clientcredentials.RevokeCredential(
 		context.Background(),
 		store,

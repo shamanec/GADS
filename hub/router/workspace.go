@@ -14,16 +14,16 @@ import (
 	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/hub/auth"
+	"errors"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 // ensureWorkspaceTenant ensures the workspace has a tenant, using default if empty
 func ensureWorkspaceTenant(workspace *models.Workspace, c *gin.Context) error {
 	if workspace.Tenant == "" {
-		defaultTenant, err := db.GlobalMongoStore.GetOrCreateDefaultTenant()
+		defaultTenant, err := db.GlobalStore.GetOrCreateDefaultTenant()
 		if err != nil {
 			api.InternalError(c, "Failed to get default tenant")
 			return err
@@ -59,7 +59,7 @@ func CreateWorkspace(c *gin.Context) {
 	}
 
 	// Validate unique name
-	existingWorkspaces, _ := db.GlobalMongoStore.GetWorkspaces()
+	existingWorkspaces, _ := db.GlobalStore.GetWorkspaces()
 	for _, ws := range existingWorkspaces {
 		if ws.Name == workspace.Name {
 			api.BadRequest(c, "Workspace name must be unique")
@@ -68,7 +68,7 @@ func CreateWorkspace(c *gin.Context) {
 	}
 
 	// Save to database
-	err := db.GlobalMongoStore.AddWorkspace(&workspace)
+	err := db.GlobalStore.AddWorkspace(&workspace)
 	if err != nil {
 		api.InternalError(c, "Failed to create workspace")
 		return
@@ -101,7 +101,7 @@ func UpdateWorkspace(c *gin.Context) {
 	}
 
 	// Validate unique workspace name
-	existingWorkspaces, _ := db.GlobalMongoStore.GetWorkspaces()
+	existingWorkspaces, _ := db.GlobalStore.GetWorkspaces()
 	for _, ws := range existingWorkspaces {
 		if ws.Name == workspace.Name && ws.ID != workspace.ID {
 			api.BadRequest(c, "Workspace name must be unique")
@@ -110,7 +110,7 @@ func UpdateWorkspace(c *gin.Context) {
 	}
 
 	// Update workspace in database
-	err := db.GlobalMongoStore.UpdateWorkspace(&workspace)
+	err := db.GlobalStore.UpdateWorkspace(&workspace)
 	if err != nil {
 		api.InternalError(c, "Failed to update workspace")
 		return
@@ -135,9 +135,9 @@ func UpdateWorkspace(c *gin.Context) {
 func DeleteWorkspace(c *gin.Context) {
 	id := c.Param("id")
 
-	workspace, err := db.GlobalMongoStore.GetWorkspaceByID(id)
+	workspace, err := db.GlobalStore.GetWorkspaceByID(id)
 	if err != nil {
-		if err == mongo.ErrNoDocuments {
+		if errors.Is(err, db.ErrNotFound) {
 			api.NotFound(c, "Workspace not found")
 			return
 		}
@@ -145,12 +145,12 @@ func DeleteWorkspace(c *gin.Context) {
 		return
 	}
 
-	if workspace.IsDefault || db.GlobalMongoStore.WorkspaceHasDevices(id) || db.GlobalMongoStore.WorkspaceHasUsers(id) {
+	if workspace.IsDefault || db.GlobalStore.WorkspaceHasDevices(id) || db.GlobalStore.WorkspaceHasUsers(id) {
 		api.BadRequest(c, "Cannot delete default workspace or workspace with devices/users")
 		return
 	}
 
-	err = db.GlobalMongoStore.DeleteWorkspace(id)
+	err = db.GlobalStore.DeleteWorkspace(id)
 	if err != nil {
 		api.InternalError(c, "Failed to delete workspace")
 		return
@@ -190,7 +190,7 @@ func GetWorkspaces(c *gin.Context) {
 		limit = 10
 	}
 
-	workspaces, totalCount, err := db.GlobalMongoStore.GetWorkspacesWithDeviceCount(page, limit, searchStr, tenantStr)
+	workspaces, totalCount, err := db.GlobalStore.GetWorkspacesWithDeviceCount(page, limit, searchStr, tenantStr)
 
 	if err != nil {
 		if err == db.ErrInvalidPagination {
@@ -274,18 +274,18 @@ func GetUserWorkspaces(c *gin.Context) {
 
 	// If user is admin, return all workspaces
 	if role == "admin" {
-		workspaces, _ = db.GlobalMongoStore.GetWorkspacesPaginated(page, limit, searchStr)
+		workspaces, _ = db.GlobalStore.GetWorkspacesPaginated(page, limit, searchStr)
 	} else {
 		// Check if the token was issued by GADS itself
 		if issuer == "gads" {
 			// For internal tokens, use the standard method based on user association
-			workspaces = db.GlobalMongoStore.GetUserWorkspaces(username)
+			workspaces = db.GlobalStore.GetUserWorkspaces(username)
 			if workspaces == nil {
 				workspaces = make([]models.Workspace, 0)
 			}
 		} else {
 			// For external tokens, get all workspaces and filter by tenant
-			allWorkspaces, _ := db.GlobalMongoStore.GetWorkspaces()
+			allWorkspaces, _ := db.GlobalStore.GetWorkspaces()
 
 			// If tenant is specified, filter by it
 			if tenant != "" {

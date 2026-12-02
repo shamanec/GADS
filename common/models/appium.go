@@ -16,6 +16,8 @@ type ActionData struct {
 	EndY       float64 `json:"endY,omitempty"`
 	TextToType string  `json:"text,omitempty"`
 	Duration   float64 `json:"duration,omitempty"`
+	// Swipe only - how long the finger rests on the start point before it moves, in seconds (iOS)
+	Delay float64 `json:"delay,omitempty"`
 }
 
 type DeviceRotation struct {

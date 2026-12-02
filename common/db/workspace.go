@@ -11,13 +11,10 @@ package db
 
 import (
 	"GADS/common/models"
+	"database/sql"
 	"errors"
 	"fmt"
-
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo/options"
-	"golang.org/x/exp/slices"
+	"slices"
 )
 
 var (
@@ -25,123 +22,164 @@ var (
 	ErrAggregationFailed = errors.New("aggregation query failed")
 )
 
-func (m *MongoStore) AddWorkspace(workspace *models.Workspace) error {
-	coll := m.GetCollection("workspaces")
-	result, err := InsertDocumentWithResult[models.Workspace](m.Ctx, coll, *workspace)
+const workspaceColumns = `id, name, description, tenant, is_default`
+
+// rowScanner is satisfied by both *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanWorkspace(row rowScanner) (models.Workspace, error) {
+	var workspace models.Workspace
+	err := row.Scan(&workspace.ID, &workspace.Name, &workspace.Description, &workspace.Tenant, &workspace.IsDefault)
+	return workspace, err
+}
+
+func (s *Store) queryWorkspace(query string, args ...any) (models.Workspace, error) {
+	workspace, err := scanWorkspace(s.main.QueryRow(query, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.Workspace{}, ErrNotFound
+	}
+	return workspace, err
+}
+
+func (s *Store) queryWorkspaces(query string, args ...any) ([]models.Workspace, error) {
+	rows, err := s.main.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	workspaces := []models.Workspace{}
+	for rows.Next() {
+		workspace, err := scanWorkspace(rows)
+		if err != nil {
+			return nil, err
+		}
+		workspaces = append(workspaces, workspace)
+	}
+	return workspaces, rows.Err()
+}
+
+// AddWorkspace stores a new workspace and sets its generated ID on the passed value.
+// An ID that is already set is kept - records imported from MongoDB keep theirs.
+func (s *Store) AddWorkspace(workspace *models.Workspace) error {
+	if workspace.ID == "" {
+		workspace.ID = NewID()
+	}
+	_, err := s.main.Exec(`
+		INSERT INTO workspaces (id, name, description, tenant, is_default, position)
+		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM workspaces))`,
+		workspace.ID, workspace.Name, workspace.Description, workspace.Tenant, boolToInt(workspace.IsDefault))
 	if err != nil {
 		return err
 	}
-	workspace.ID = result.InsertedID.(primitive.ObjectID).Hex()
+	s.publish(TopicWorkspaces, workspace.ID)
 	return nil
 }
 
-func (m *MongoStore) UpdateWorkspace(workspace *models.Workspace) error {
-	coll := m.GetCollection("workspaces")
-	objectID, err := primitive.ObjectIDFromHex(workspace.ID)
+// UpdateWorkspace changes the name, description and tenant of a workspace.
+func (s *Store) UpdateWorkspace(workspace *models.Workspace) error {
+	_, err := s.main.Exec(`UPDATE workspaces SET name = ?, description = ?, tenant = ? WHERE id = ?`,
+		workspace.Name, workspace.Description, workspace.Tenant, workspace.ID)
 	if err != nil {
 		return err
 	}
-	filter := bson.M{"_id": objectID}
-	update := bson.M{
-		"name":        workspace.Name,
-		"description": workspace.Description,
-		"tenant":      workspace.Tenant,
-	}
-	return PartialDocumentUpdate(m.Ctx, coll, filter, update)
+	s.publish(TopicWorkspaces, workspace.ID)
+	return nil
 }
 
-func (m *MongoStore) DeleteWorkspace(id string) error {
-	coll := m.GetCollection("workspaces")
-	objectID, err := primitive.ObjectIDFromHex(id)
-	if err != nil {
+func (s *Store) DeleteWorkspace(id string) error {
+	if _, err := s.main.Exec(`DELETE FROM workspaces WHERE id = ?`, id); err != nil {
 		return err
 	}
-	filter := bson.M{"_id": objectID}
-	return DeleteDocument(m.Ctx, coll, filter)
+	s.publish(TopicWorkspaces, id)
+	return nil
 }
 
-func (m *MongoStore) GetWorkspaces() ([]models.Workspace, error) {
-	coll := m.GetCollection("workspaces")
-	return GetDocuments[models.Workspace](m.Ctx, coll, bson.D{{}})
+func (s *Store) GetWorkspaces() ([]models.Workspace, error) {
+	return s.queryWorkspaces(`SELECT ` + workspaceColumns + ` FROM workspaces ORDER BY position`)
 }
 
-func (m *MongoStore) WorkspaceHasDevices(workspaceId string) bool {
-	coll := m.GetCollection("new_devices")
-	filter := bson.M{"workspace_id": workspaceId}
-
-	return HasDocuments(m.Ctx, coll, filter)
+func (s *Store) WorkspaceHasDevices(workspaceID string) bool {
+	var hasDevices bool
+	err := s.main.QueryRow(`SELECT EXISTS (SELECT 1 FROM devices WHERE workspace_id = ?)`, workspaceID).Scan(&hasDevices)
+	return err == nil && hasDevices
 }
 
-func (m *MongoStore) WorkspaceHasUsers(workspaceId string) bool {
-	coll := m.GetCollection("users")
-	filter := bson.M{"workspace_id": workspaceId}
-
-	return HasDocuments(m.Ctx, coll, filter)
+func (s *Store) WorkspaceHasUsers(workspaceID string) bool {
+	var hasUsers bool
+	// The workspaces of a user are an array inside its JSON
+	err := s.main.QueryRow(`
+		SELECT EXISTS (
+			SELECT 1 FROM users, json_each(users.data, '$.workspace_ids') AS user_workspace
+			WHERE user_workspace.value = ?
+		)`, workspaceID).Scan(&hasUsers)
+	return err == nil && hasUsers
 }
 
-func (m *MongoStore) GetWorkspaceByID(workspaceId string) (models.Workspace, error) {
-	coll := m.GetCollection("workspaces")
-	objectID, err := primitive.ObjectIDFromHex(workspaceId)
-	if err != nil {
-		return models.Workspace{}, err
-	}
-	filter := bson.M{"_id": objectID}
-
-	return GetDocument[models.Workspace](m.Ctx, coll, filter)
+func (s *Store) GetWorkspaceByID(workspaceID string) (models.Workspace, error) {
+	return s.queryWorkspace(`SELECT `+workspaceColumns+` FROM workspaces WHERE id = ?`, workspaceID)
 }
 
-func (m *MongoStore) GetWorkspaceByName(workspaceName string) (models.Workspace, error) {
-	coll := m.GetCollection("workspaces")
-	filter := bson.M{"name": workspaceName}
-
-	return GetDocument[models.Workspace](m.Ctx, coll, filter)
+func (s *Store) GetWorkspaceByName(workspaceName string) (models.Workspace, error) {
+	return s.queryWorkspace(`SELECT `+workspaceColumns+` FROM workspaces WHERE name = ? ORDER BY position LIMIT 1`, workspaceName)
 }
 
-func (m *MongoStore) GetDefaultWorkspace() (models.Workspace, error) {
-	coll := m.GetCollection("workspaces")
-	filter := bson.M{"is_default": true}
-
-	return GetDocument[models.Workspace](m.Ctx, coll, filter)
+func (s *Store) GetDefaultWorkspace() (models.Workspace, error) {
+	return s.queryWorkspace(`SELECT ` + workspaceColumns + ` FROM workspaces WHERE is_default = 1 ORDER BY position LIMIT 1`)
 }
 
-func (m *MongoStore) GetWorkspacesPaginated(page, limit int, search string) ([]models.Workspace, int64) {
-	coll := m.GetCollection("workspaces")
-	// Calculate the number of documents to skip
-	skip := (page - 1) * limit
+// workspaceSearchFilter builds the WHERE clause shared by the paginated workspace
+// listings: a case-insensitive text search over name, description and tenant, and an
+// optional exact tenant match. Empty values do not filter.
+func workspaceSearchFilter(search, tenant string) (string, []any) {
+	whereClause := ` WHERE 1 = 1`
+	var args []any
 
-	filter := bson.M{}
 	if search != "" {
-		// Case-insensitive search in name, description, or tenant
-		filter["$or"] = []bson.M{
-			{"name": bson.M{"$regex": search, "$options": "i"}},
-			{"description": bson.M{"$regex": search, "$options": "i"}},
-			{"tenant": bson.M{"$regex": search, "$options": "i"}},
-		}
+		pattern := "%" + escapeLike(search) + "%"
+		whereClause += ` AND (name LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\' OR tenant LIKE ? ESCAPE '\')`
+		args = append(args, pattern, pattern, pattern)
 	}
+	if tenant != "" {
+		whereClause += ` AND tenant = ?`
+		args = append(args, tenant)
+	}
+	return whereClause, args
+}
 
-	workspaces, err := GetDocuments[models.Workspace](m.Ctx, coll, filter, options.Find().SetSkip(int64(skip)).SetLimit(int64(limit)))
+func (s *Store) GetWorkspacesPaginated(page, limit int, search string) ([]models.Workspace, int64) {
+	whereClause, filterArgs := workspaceSearchFilter(search, "")
+
+	var workspaceCount int64
+	err := s.main.QueryRow(`SELECT COUNT(*) FROM workspaces`+whereClause, filterArgs...).Scan(&workspaceCount)
 	if err != nil {
 		return []models.Workspace{}, 0
 	}
-	workspaceCount, err := CountDocuments(m.Ctx, coll, filter)
+
+	pageArgs := append(slices.Clone(filterArgs), limit, (page-1)*limit)
+	workspaces, err := s.queryWorkspaces(
+		`SELECT `+workspaceColumns+` FROM workspaces`+whereClause+` ORDER BY position LIMIT ? OFFSET ?`, pageArgs...)
 	if err != nil {
 		return []models.Workspace{}, 0
 	}
-
 	return workspaces, workspaceCount
 }
 
-func (m *MongoStore) GetUserWorkspaces(username string) []models.Workspace {
-	user, err := m.GetUser(username)
-	if err != nil {
-		return []models.Workspace{}
-	}
-	dbWorkspaces, err := m.GetWorkspaces()
+// GetUserWorkspaces returns the workspaces the user is assigned to.
+func (s *Store) GetUserWorkspaces(username string) []models.Workspace {
+	user, err := s.GetUser(username)
 	if err != nil {
 		return []models.Workspace{}
 	}
 
-	var userWorkspaces []models.Workspace
+	dbWorkspaces, err := s.GetWorkspaces()
+	if err != nil {
+		return []models.Workspace{}
+	}
+
+	userWorkspaces := []models.Workspace{}
 	for _, dbWorkspace := range dbWorkspaces {
 		if slices.Contains(user.WorkspaceIDs, dbWorkspace.ID) {
 			userWorkspaces = append(userWorkspaces, dbWorkspace)
@@ -150,97 +188,42 @@ func (m *MongoStore) GetUserWorkspaces(username string) []models.Workspace {
 	return userWorkspaces
 }
 
-func (m *MongoStore) GetWorkspacesWithDeviceCount(page, limit int, search, tenant string) ([]models.WorkspaceWithDeviceCount, int64, error) {
+// GetWorkspacesWithDeviceCount returns a page of workspaces, each with the number of
+// devices assigned to it, and the total number of workspaces matching the filter.
+func (s *Store) GetWorkspacesWithDeviceCount(page, limit int, search, tenant string) ([]models.WorkspaceWithDeviceCount, int64, error) {
 	if page < 1 || limit < 1 || limit > 1000 {
 		return nil, 0, ErrInvalidPagination
 	}
 
-	workspacesColl := m.GetCollection("workspaces")
-	skip := int64((page - 1) * limit)
+	whereClause, filterArgs := workspaceSearchFilter(search, tenant)
 
-	matchFilter := bson.M{}
-	if search != "" {
-		regex := bson.M{"$regex": search, "$options": "i"}
-		matchFilter["$or"] = []bson.M{
-			{"name": regex},
-			{"description": regex},
-			{"tenant": regex},
-		}
-	}
-
-	if tenant != "" {
-		matchFilter["tenant"] = tenant
-	}
-
-	pipeline := []bson.M{
-		{"$match": matchFilter},
-		{
-			"$lookup": bson.M{
-				"from": "new_devices",
-				"let":  bson.M{"workspace_id": bson.M{"$toString": "$_id"}},
-				"pipeline": []bson.M{
-					{
-						"$match": bson.M{
-							"$expr": bson.M{
-								"$eq": []interface{}{"$workspace_id", "$$workspace_id"},
-							},
-						},
-					},
-					{"$project": bson.M{"_id": 1}},
-				},
-				"as": "devices",
-			},
-		},
-		{
-			"$addFields": bson.M{
-				"device_count": bson.M{"$size": "$devices"},
-			},
-		},
-		{"$unset": "devices"},
-		{"$skip": skip},
-		{"$limit": int64(limit)},
-	}
-
-	cursor, err := workspacesColl.Aggregate(m.Ctx, pipeline)
+	pageArgs := append(slices.Clone(filterArgs), limit, (page-1)*limit)
+	rows, err := s.main.Query(`
+		SELECT `+workspaceColumns+`,
+			(SELECT COUNT(*) FROM devices WHERE devices.workspace_id = workspaces.id) AS device_count
+		FROM workspaces`+whereClause+` ORDER BY position LIMIT ? OFFSET ?`, pageArgs...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %v", ErrAggregationFailed, err)
 	}
-	defer cursor.Close(m.Ctx)
+	defer rows.Close()
 
-	var workspaces []models.WorkspaceWithDeviceCount
-	if err = cursor.All(m.Ctx, &workspaces); err != nil {
+	workspaces := []models.WorkspaceWithDeviceCount{}
+	for rows.Next() {
+		var workspace models.WorkspaceWithDeviceCount
+		err := rows.Scan(&workspace.ID, &workspace.Name, &workspace.Description, &workspace.Tenant, &workspace.IsDefault, &workspace.DeviceCount)
+		if err != nil {
+			return nil, 0, fmt.Errorf("%w: %v", ErrAggregationFailed, err)
+		}
+		workspaces = append(workspaces, workspace)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("%w: %v", ErrAggregationFailed, err)
 	}
 
 	var totalCount int64
-	if len(matchFilter) == 0 {
-		totalCount, err = workspacesColl.CountDocuments(m.Ctx, bson.M{})
-		if err != nil {
-			return workspaces, 0, fmt.Errorf("failed to get total count: %v", err)
-		}
-	} else {
-		countPipeline := []bson.M{
-			{"$match": matchFilter},
-			{"$count": "total"},
-		}
-
-		countCursor, err := workspacesColl.Aggregate(m.Ctx, countPipeline)
-		if err != nil {
-			return workspaces, 0, fmt.Errorf("failed to get total count: %v", err)
-		}
-		defer countCursor.Close(m.Ctx)
-
-		var countResult []bson.M
-		if err = countCursor.All(m.Ctx, &countResult); err != nil {
-			return workspaces, 0, fmt.Errorf("failed to get total count: %v", err)
-		}
-
-		if len(countResult) > 0 {
-			if count, ok := countResult[0]["total"].(int32); ok {
-				totalCount = int64(count)
-			}
-		}
+	err = s.main.QueryRow(`SELECT COUNT(*) FROM workspaces`+whereClause, filterArgs...).Scan(&totalCount)
+	if err != nil {
+		return workspaces, 0, fmt.Errorf("failed to get total count: %v", err)
 	}
-
 	return workspaces, totalCount, nil
 }

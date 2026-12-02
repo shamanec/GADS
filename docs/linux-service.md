@@ -97,7 +97,7 @@ WantedBy=multi-user.target
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 HUB_HOST_ADDRESS=YOUR_HUB_HOST_ADDRESS
 HUB_PORT=YOUR_HUB_PORT
-HUB_MONGO_DB=YOUR_MONGO_DB_HOST:YOUR_MONGO_DB_PORT
+HUB_DATA_DIR=/var/lib/gads
 ```
 
 - Create the `gads-hub.service` file in the `/etc/systemd/system/` directory.
@@ -114,7 +114,7 @@ Group=root
 EnvironmentFile=/etc/sysconfig/gads
 Type=simple
 WorkingDirectory=/root/GADS  # Adjust this path if GADS is installed elsewhere
-ExecStart=/bin/bash -c 'trap "" SIGHUP; exec ./GADS hub --host-address=${HUB_HOST_ADDRESS} --port=${HUB_PORT} --mongo-db=${HUB_MONGO_DB} >> /var/log/gads-hub.log 2>&1'
+ExecStart=/bin/bash -c 'trap "" SIGHUP; exec ./GADS hub --host-address=${HUB_HOST_ADDRESS} --port=${HUB_PORT} --data-dir=${HUB_DATA_DIR} >> /var/log/gads-hub.log 2>&1'
 Restart=always
 RestartSec=5s
 KillSignal=SIGTERM

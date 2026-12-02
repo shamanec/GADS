@@ -394,7 +394,7 @@ Android TV devices are provided over a network ADB connection and support **auto
   - `--hub=` - mandatory, the address of the hub instance so the provider can push data to it automatically, e.g `http://192.168.68.109:10000`
   - `--use-ios-pair-cache` - optional, cache iOS pair records on disk to skip the Trust dialog on reconnect for unsupervised devices (default is `false`)
 
-The provider does not connect to MongoDB and does not accept connections from the hub. It gets its configuration, devices and files from the hub, sends its logs to the hub, and serves the hub's requests through tunnels it opens itself, so the hub address is the only thing it needs to reach - see [Networking](#networking). The old `--mongo-db` flag is still accepted and ignored.
+The provider has no database and does not accept connections from the hub. It gets its configuration, devices and files from the hub, sends its logs to the hub, and serves the hub's requests through tunnels it opens itself, so the hub address is the only thing it needs to reach - see [Networking](#networking). The old `--mongo-db` flag is still accepted and ignored.
 
 If the hub becomes unreachable the provider keeps running and keeps its devices set up. It retries until the hub is back and then picks up any configuration changes.
 
@@ -402,13 +402,13 @@ If the hub becomes unreachable the provider keeps running and keeps its devices 
 
 Provider logs both to local files and to the hub.
 Provider logs can be found in the `provider.log` file in the used provider folder - default or provided by the `--provider-folder` flag.  
-They are also sent to the hub, which stores them in MongoDB in DB `logs` and collection corresponding to the provider nickname.
+They are also sent to the hub, which stores them under the provider nickname.
 While the hub is unreachable up to 10000 of the most recent log entries are kept in memory and delivered once it is back; the local log files are always complete.
 
 ## Device logs
 
 On start a log folder and file is created for each device relative to the used provider folder - default or provided by the `--provider-folder` flag.  
-They are also sent to the hub, which stores them in MongoDB in DB `logs` and collection corresponding to the device UDID.
+They are also sent to the hub, which stores them under the device UDID.
 
 ### SDB - Tizen Only
 

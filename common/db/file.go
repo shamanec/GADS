@@ -11,270 +11,251 @@ package db
 
 import (
 	"GADS/common/models"
-	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
-
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo/gridfs"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"regexp"
+	"time"
 )
 
-func (m *MongoStore) GetFiles() ([]models.DBFile, error) {
-	coll := m.GetCollection("fs.files")
-	return GetDocuments[models.DBFile](m.Ctx, coll, bson.D{{}})
+// Uploaded files are stored as plain files named by their id inside the store's
+// `files` folder. The `files` table holds everything else about them.
+
+const fileColumns = `id, name, upload_date, metadata`
+
+// File ids end up in file system paths, so anything that is not a plain identifier is rejected
+var validFileID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func (s *Store) fileContentPath(fileID string) (string, error) {
+	if !validFileID.MatchString(fileID) {
+		return "", fmt.Errorf("invalid file id `%s`", fileID)
+	}
+	return filepath.Join(s.filesDir, fileID), nil
 }
 
-// GetFilesByType returns only the GridFS files whose metadata.type matches the
-// given discriminator (e.g. "app" for uploaded device apps).
-func (m *MongoStore) GetFilesByType(fileType string) ([]models.DBFile, error) {
-	coll := m.GetCollection("fs.files")
-	return GetDocuments[models.DBFile](m.Ctx, coll, bson.D{{Key: "metadata.type", Value: fileType}})
+func scanFile(row rowScanner) (models.DBFile, error) {
+	var file models.DBFile
+	var uploadDateMillis int64
+	var encodedMetadata string
+	if err := row.Scan(&file.ID, &file.FileName, &uploadDateMillis, &encodedMetadata); err != nil {
+		return models.DBFile{}, err
+	}
+	file.UploadDate = time.UnixMilli(uploadDateMillis).UTC()
+	if err := json.Unmarshal([]byte(encodedMetadata), &file.Metadata); err != nil {
+		return models.DBFile{}, err
+	}
+	return file, nil
 }
 
-// GetFileByID returns a single GridFS file document by its hex ObjectID.
-func (m *MongoStore) GetFileByID(fileID string) (models.DBFile, error) {
-	id, err := primitive.ObjectIDFromHex(fileID)
+func (s *Store) queryFiles(query string, args ...any) ([]models.DBFile, error) {
+	rows, err := s.main.Query(query, args...)
 	if err != nil {
-		return models.DBFile{}, fmt.Errorf("Failed to parse file id `%s` - %s", fileID, err)
+		return nil, err
 	}
-	coll := m.GetCollection("fs.files")
-	return GetDocument[models.DBFile](m.Ctx, coll, bson.D{{Key: "_id", Value: id}})
-}
+	defer rows.Close()
 
-func (m *MongoStore) UploadFile(file io.Reader, fileName string, force bool) error {
-	return m.UploadFileWithMetadata(file, fileName, nil, force)
-}
-
-// UploadFileWithMetadata stores a file in the default GridFS bucket, optionally
-// attaching custom metadata (used to record type/description/uploader for the
-// WebDriverAgent IPAs and supervision profile). When force is true every
-// existing file sharing the same filename is removed first so the upload
-// replaces it; when false an existing filename is rejected.
-func (m *MongoStore) UploadFileWithMetadata(file io.Reader, fileName string, metadata bson.M, force bool) error {
-	_, err := m.UploadFileWithMetadataReturningID(file, fileName, metadata, force)
-	return err
-}
-
-// UploadFileWithMetadataReturningID behaves like UploadFileWithMetadata but also
-// returns the hex ObjectID of the stored GridFS file (used when the caller needs
-// to reference the freshly uploaded file, e.g. to install it right after upload).
-func (m *MongoStore) UploadFileWithMetadataReturningID(file io.Reader, fileName string, metadata bson.M, force bool) (string, error) {
-	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)
-	if err != nil {
-		return "", fmt.Errorf("Failed to create GridFS bucket - %s", err)
-	}
-
-	filter := bson.D{{Key: "filename", Value: fileName}}
-	cursor, err := bucket.Find(filter)
-	if err != nil {
-		return "", fmt.Errorf("Failed to get cursor from DB - %s", err)
-	}
-
-	type gridfsFile struct {
-		Name string `bson:"filename"`
-		ID   string `bson:"_id"`
-	}
-
-	var foundFiles []gridfsFile
-	err = cursor.All(m.Ctx, &foundFiles)
-	if err != nil {
-		return "", fmt.Errorf("Failed to get files from DB cursor - %s", err)
-	}
-
-	if len(foundFiles) > 0 && !force {
-		return "", fmt.Errorf("File with name `%s` is already present in MongoDB", fileName)
-	}
-
-	// Force replace - delete every existing file sharing this filename before upload
-	for _, found := range foundFiles {
-		id, err := primitive.ObjectIDFromHex(found.ID)
+	files := []models.DBFile{}
+	for rows.Next() {
+		file, err := scanFile(rows)
 		if err != nil {
-			return "", fmt.Errorf("Failed to get ObjectID from the Mongo file ID - %s", err)
+			return nil, err
 		}
-		if err := bucket.Delete(id); err != nil {
-			return "", fmt.Errorf("File is force upload but failed to delete it from Mongo before upload - %s", err)
-		}
+		files = append(files, file)
 	}
-
-	uploadOpts := options.GridFSUpload()
-	if metadata != nil {
-		uploadOpts.SetMetadata(metadata)
-	}
-	fileID, err := bucket.UploadFromStream(fileName, file, uploadOpts)
-	if err != nil {
-		return "", fmt.Errorf("Failed to upload file `%s` to bucket - %s", fileName, err)
-	}
-	return fileID.Hex(), nil
+	return files, rows.Err()
 }
 
-// DownloadFileByID downloads a GridFS file identified by its hex ObjectID and
-// writes it to downloadPath under localName. Used by the provider to fetch the
-// specific WebDriverAgent IPA selected in its configuration while keeping the
-// on-disk filename constant.
-func (m *MongoStore) DownloadFileByID(fileID, downloadPath, localName string) error {
-	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)
+func (s *Store) GetFiles() ([]models.DBFile, error) {
+	return s.queryFiles(`SELECT ` + fileColumns + ` FROM files ORDER BY upload_date, rowid`)
+}
+
+// GetFilesByType returns only the files whose metadata type matches the
+// given discriminator (e.g. "app" for uploaded device apps).
+func (s *Store) GetFilesByType(fileType string) ([]models.DBFile, error) {
+	return s.queryFiles(`SELECT `+fileColumns+` FROM files WHERE type = ? ORDER BY upload_date, rowid`, fileType)
+}
+
+// GetFileByID returns the record of a single file, or ErrNotFound.
+func (s *Store) GetFileByID(fileID string) (models.DBFile, error) {
+	file, err := scanFile(s.main.QueryRow(`SELECT `+fileColumns+` FROM files WHERE id = ?`, fileID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.DBFile{}, ErrNotFound
+	}
+	return file, err
+}
+
+// UploadFile stores a file together with its metadata (type, description, uploader)
+// and returns the id of the new record. When force is true every existing file sharing
+// the same name is removed so the upload replaces it; when false an existing name is rejected.
+func (s *Store) UploadFile(content io.Reader, fileName string, metadata models.DBFileMetadata, force bool) (string, error) {
+	file := models.DBFile{
+		ID:         NewID(),
+		FileName:   fileName,
+		UploadDate: time.Now(),
+		Metadata:   metadata,
+	}
+	if err := s.storeFile(file, content, force); err != nil {
+		return "", err
+	}
+	return file.ID, nil
+}
+
+// ImportFile stores a file under the id and upload date it already has. Used when
+// importing an existing installation, where provider configurations reference files by id.
+func (s *Store) ImportFile(file models.DBFile, content io.Reader) error {
+	return s.storeFile(file, content, false)
+}
+
+func (s *Store) storeFile(file models.DBFile, content io.Reader, force bool) error {
+	contentPath, err := s.fileContentPath(file.ID)
 	if err != nil {
 		return err
 	}
 
-	id, err := primitive.ObjectIDFromHex(fileID)
+	// Write the content under a temporary name first. A file only appears under its id
+	// once it is complete, so a crash mid-upload never leaves a truncated file behind
+	temporaryFile, err := os.CreateTemp(s.filesDir, "upload-*.tmp")
 	if err != nil {
-		return fmt.Errorf("Failed to parse file id `%s` - %s", fileID, err)
+		return fmt.Errorf("Failed to create file for `%s` - %s", file.FileName, err)
+	}
+	temporaryPath := temporaryFile.Name()
+	// A no-op once the temporary file was renamed to its final name
+	defer os.Remove(temporaryPath) //nolint:errcheck
+
+	fileSize, copyErr := io.Copy(temporaryFile, content)
+	closeErr := temporaryFile.Close()
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		return fmt.Errorf("Failed to store file `%s` - %s", file.FileName, err)
 	}
 
-	downloadStream, err := bucket.OpenDownloadStream(id)
+	encodedMetadata, err := json.Marshal(file.Metadata)
 	if err != nil {
-		return fmt.Errorf("Failed to open download stream from the GridFS bucket - %s", err)
+		return err
 	}
 
-	// Remove any stale local copy before writing the fresh download
-	filePath := filepath.Join(downloadPath, localName)
-	if err := os.Remove(filePath); err != nil {
-		fmt.Printf("There is no %s file located at `%s`, nothing to remove\n", localName, filePath)
-	}
-
-	fileBuffer := bytes.NewBuffer(nil)
-	if _, err := io.Copy(fileBuffer, downloadStream); err != nil {
-		return fmt.Errorf("Failed to copy download stream to the bytes buffer - %s", err)
-	}
-
-	actualFile, err := os.Create(filePath)
+	transaction, err := s.main.Begin()
 	if err != nil {
-		return fmt.Errorf("Failed to create file with path `%s` - %s", filePath, err)
+		return err
 	}
-	defer actualFile.Close()
+	defer transaction.Rollback() //nolint:errcheck // a no-op after a successful commit
 
-	if _, err := actualFile.Write(fileBuffer.Bytes()); err != nil {
-		return fmt.Errorf("Failed to write byte to file with path `%s` - %s", filePath, err)
+	replacedFileIDs, err := fileIDsWithName(transaction, file.FileName)
+	if err != nil {
+		return fmt.Errorf("Failed to check for existing files named `%s` - %s", file.FileName, err)
 	}
+	if len(replacedFileIDs) > 0 && !force {
+		return fmt.Errorf("File with name `%s` is already present", file.FileName)
+	}
+	if _, err := transaction.Exec(`DELETE FROM files WHERE name = ?`, file.FileName); err != nil {
+		return fmt.Errorf("Failed to replace the existing file `%s` - %s", file.FileName, err)
+	}
+
+	_, err = transaction.Exec(`INSERT INTO files (id, name, type, upload_date, size, metadata) VALUES (?, ?, ?, ?, ?, ?)`,
+		file.ID, file.FileName, file.Metadata.Type, file.UploadDate.UnixMilli(), fileSize, string(encodedMetadata))
+	if err != nil {
+		return fmt.Errorf("Failed to store file `%s` - %s", file.FileName, err)
+	}
+
+	// The content is in place before the record becomes visible
+	if err := os.Rename(temporaryPath, contentPath); err != nil {
+		return fmt.Errorf("Failed to store file `%s` - %s", file.FileName, err)
+	}
+	if err := transaction.Commit(); err != nil {
+		os.Remove(contentPath) //nolint:errcheck
+		return fmt.Errorf("Failed to store file `%s` - %s", file.FileName, err)
+	}
+
+	for _, replacedFileID := range replacedFileIDs {
+		s.removeFileContent(replacedFileID)
+	}
+	s.publish(TopicFiles, file.ID)
 	return nil
 }
 
-// OpenFileByID opens a GridFS file identified by its hex ObjectID for streaming and
-// returns the reader together with the file size in bytes. The caller closes the reader.
-func (m *MongoStore) OpenFileByID(fileID string) (io.ReadCloser, int64, error) {
-	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)
+func fileIDsWithName(transaction *sql.Tx, fileName string) ([]string, error) {
+	rows, err := transaction.Query(`SELECT id FROM files WHERE name = ?`, fileName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var fileIDs []string
+	for rows.Next() {
+		var fileID string
+		if err := rows.Scan(&fileID); err != nil {
+			return nil, err
+		}
+		fileIDs = append(fileIDs, fileID)
+	}
+	return fileIDs, rows.Err()
+}
+
+// removeFileContent deletes the content of a file whose record is already gone.
+// A failure only leaves an orphaned file on disk, so it is logged and not returned.
+func (s *Store) removeFileContent(fileID string) {
+	contentPath, err := s.fileContentPath(fileID)
+	if err != nil {
+		return
+	}
+	if err := os.Remove(contentPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("Failed to remove the content of a deleted file", "file_id", fileID, "error", err)
+	}
+}
+
+// OpenFileByID opens the content of a file for streaming and returns the reader
+// together with the file size in bytes. The caller closes the reader.
+func (s *Store) OpenFileByID(fileID string) (io.ReadCloser, int64, error) {
+	var fileSize int64
+	err := s.main.QueryRow(`SELECT size FROM files WHERE id = ?`, fileID).Scan(&fileSize)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, fmt.Errorf("File with id `%s` does not exist", fileID)
+	}
 	if err != nil {
 		return nil, 0, err
 	}
 
-	id, err := primitive.ObjectIDFromHex(fileID)
+	contentPath, err := s.fileContentPath(fileID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("Failed to parse file id `%s` - %s", fileID, err)
+		return nil, 0, err
 	}
-
-	downloadStream, err := bucket.OpenDownloadStream(id)
+	content, err := os.Open(contentPath)
 	if err != nil {
-		return nil, 0, fmt.Errorf("Failed to open download stream from the GridFS bucket - %s", err)
+		return nil, 0, fmt.Errorf("Failed to open the content of file `%s` - %s", fileID, err)
 	}
-	return downloadStream, downloadStream.GetFile().Length, nil
+	return content, fileSize, nil
 }
 
-// OpenFileByName opens the most recently uploaded GridFS file with the given name for
+// OpenFileByName opens the most recently uploaded file with the given name for
 // streaming and returns the reader together with the file size in bytes. The caller
 // closes the reader.
-func (m *MongoStore) OpenFileByName(fileName string) (io.ReadCloser, int64, error) {
-	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)
+func (s *Store) OpenFileByName(fileName string) (io.ReadCloser, int64, error) {
+	var fileID string
+	err := s.main.QueryRow(`SELECT id FROM files WHERE name = ? ORDER BY upload_date DESC, rowid DESC LIMIT 1`, fileName).Scan(&fileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, fmt.Errorf("%s is not present, have you uploaded it?", fileName)
+	}
 	if err != nil {
 		return nil, 0, err
 	}
-
-	downloadStream, err := bucket.OpenDownloadStreamByName(fileName)
-	if err != nil {
-		return nil, 0, fmt.Errorf("%s is not present in MongoDB, have you uploaded it? - %s", fileName, err)
-	}
-	return downloadStream, downloadStream.GetFile().Length, nil
+	return s.OpenFileByID(fileID)
 }
 
-// DeleteFileByID removes a GridFS file identified by its hex ObjectID.
-func (m *MongoStore) DeleteFileByID(fileID string) error {
-	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)
+// DeleteFileByID removes a file and its content.
+func (s *Store) DeleteFileByID(fileID string) error {
+	result, err := s.main.Exec(`DELETE FROM files WHERE id = ?`, fileID)
 	if err != nil {
-		return err
+		return fmt.Errorf("Failed to delete file `%s` - %s", fileID, err)
 	}
-	id, err := primitive.ObjectIDFromHex(fileID)
-	if err != nil {
-		return fmt.Errorf("Failed to parse file id `%s` - %s", fileID, err)
-	}
-	if err := bucket.Delete(id); err != nil {
-		return fmt.Errorf("Failed to delete file `%s` from Mongo - %s", fileID, err)
-	}
-	return nil
-}
-
-func (m *MongoStore) DownloadFile(fileName, downloadPath string) error {
-	bucket, err := gridfs.NewBucket(m.GetDefaultDatabase(), nil)
-	if err != nil {
-		return err
+	if deletedCount, _ := result.RowsAffected(); deletedCount == 0 {
+		return fmt.Errorf("Failed to delete file `%s` - %w", fileID, ErrNotFound)
 	}
 
-	// Create a filter and search the bucket for the WebDriverAgent.ipa file
-	filter := bson.D{{Key: "filename", Value: fileName}}
-	cursor, err := bucket.Find(filter)
-	if err != nil {
-		return fmt.Errorf("Failed to get cursor from DB - %s", err)
-	}
-
-	// Try to get the found files from the cursor
-	type gridfsFile struct {
-		Name string `bson:"filename"`
-		ID   string `bson:"_id"`
-	}
-	var foundFiles []gridfsFile
-	err = cursor.All(m.Ctx, &foundFiles)
-	if err != nil {
-		return fmt.Errorf("Failed to get files from DB cursor - %s", err)
-	}
-
-	// If no found files
-	if len(foundFiles) == 0 {
-		return fmt.Errorf("%s is not present in MongoDB, have you uploaded it?", fileName)
-	}
-
-	// If more than 1 found file
-	if len(foundFiles) > 1 {
-		fmt.Printf("There is more than one %s file in MongoDB, will download the first one!\n", fileName)
-	}
-
-	// Create the filepath and remove the supervision profile file if present
-	filePath := filepath.Join(downloadPath, fileName)
-	err = os.Remove(filePath)
-	if err != nil {
-		fmt.Printf("There is no %s file located at `%s`, nothing to remove\n", fileName, filePath)
-	}
-
-	// Get the ObjectID from the file ID in Mongo
-	id, err := primitive.ObjectIDFromHex(foundFiles[0].ID)
-	if err != nil {
-		return fmt.Errorf("Failed to get object id from hex - %s", err)
-	}
-	downloadStream, err := bucket.OpenDownloadStream(id)
-	if err != nil {
-		return fmt.Errorf("Failed to open download stream from the GridFS bucket - %s", err)
-	}
-
-	// Create a new buffer and read the download stream to it
-	fileBuffer := bytes.NewBuffer(nil)
-	if _, err := io.Copy(fileBuffer, downloadStream); err != nil {
-		return fmt.Errorf("Failed to copy download stream to the bytes buffer - %s", err)
-	}
-
-	// Create the file on the provider host
-	actualFile, err := os.Create(filePath)
-	if err != nil {
-		return fmt.Errorf("Failed to create file with path `%s` - %s", filePath, err)
-	}
-	defer actualFile.Close()
-
-	// Write the file contents to the file
-	_, err = actualFile.Write(fileBuffer.Bytes())
-	if err != nil {
-		return fmt.Errorf("Failed to write byte to file with path `%s` - %s", filePath, err)
-	}
-
+	s.removeFileContent(fileID)
+	s.publish(TopicFiles, fileID)
 	return nil
 }

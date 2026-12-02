@@ -39,7 +39,7 @@ func GetICEConfig(c *gin.Context) {
 	// config just yields a STUN-only response, never an error. Each outcome is logged so
 	// an incomplete config (e.g. empty shared secret) is distinguishable from TURN being
 	// intentionally disabled.
-	turnConfig, err := db.GlobalMongoStore.GetTURNConfig()
+	turnConfig, err := db.GlobalStore.GetTURNConfig()
 	switch {
 	case err != nil:
 		slog.Warn(fmt.Sprintf("ice-config: could not load TURN config, serving STUN only - %s", err))

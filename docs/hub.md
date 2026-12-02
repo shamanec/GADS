@@ -1,6 +1,6 @@
 # Hub Setup
 
-Unless you are building from source, running the hub does not require any additional dependencies except a running MongoDB instance.
+Unless you are building from source, running the hub does not require any additional dependencies - no database server is needed. The hub keeps everything it stores in a single folder on disk, see [Data storage](#data-storage).
 
 ## IMPORTANT
 
@@ -15,12 +15,48 @@ Run `./GADS hub` with the following flags:
 - `--host-address=` - local IP address of the host machine, e.g. `192.168.1.6` (default is `localhost`, I would advise against using the default value)
 - `--port=` - port on which the UI and backend service will be served
 - `--auth=` - enable/disable authentication. When disabled you can access any UI page/hub endpoint without login token validation, note that this is **highly insecure** and should be used only for development - `true/false`
-- `--mongo-db=` - IP address and port of the MongoDB instance, e.g `192.168.1.6:27017` (default is `localhost:27017`) - tested only on local network
+- `--data-dir=` - folder where the hub stores its data - configuration, logs and uploaded files (default is `./gads-data`, relative to the folder the hub is started from). The folder is created if it does not exist - see [Data storage](#data-storage)
 - `--files-dir=` - directory where the UI static files will be unpacked and served from. By default the app tries to use a temporary folder available on the host automatically. **NB** Use this flag only if you have issues with the default behaviour.
 - `--token-ttl=` - how long an authentication session survives without being used, e.g. `30m`, `2h` (default `1h`). Every request slides it forward, so this is an inactivity timeout - see [Authentication sessions](#authentication-sessions)
 - `--max-session-age=` - maximum total lifetime of a user session no matter how much it is used (default `24h`, use `0` for no limit). Sessions from the OAuth2 client credentials flow are not affected
 
 Then access the hub UI and API on `http://{host-address}:{port}`
+
+## Data storage
+
+The hub stores everything in the folder given with `--data-dir`:
+
+| Path | Content |
+|---|---|
+| `gads.db` | Configuration - devices, providers, users, workspaces, settings, credentials (SQLite) |
+| `gads-logs.db` | Provider and Appium logs (SQLite). The newest 30000 entries are kept per provider, per device and per device's Appium logs |
+| `files/` | Uploaded files - WebDriverAgent and broadcast IPAs, the supervision profile, apps |
+
+Next to the two database files SQLite keeps `-wal` and `-shm` files while the hub is running. They belong to the databases - do not delete them.
+
+Only one hub instance may use a data folder at a time.
+
+### Backup
+
+Stop the hub and copy the whole data folder. To restore, put the copy back and start the hub with `--data-dir` pointing to it.
+
+If the hub has to keep running, copy the databases with SQLite itself instead of copying the files, for example `sqlite3 gads.db "VACUUM INTO 'backup/gads.db'"`, and then copy the `files` folder.
+
+### Upgrading from a MongoDB based version
+
+Older GADS versions stored the hub data in MongoDB. The hub no longer connects to MongoDB - import the existing data once:
+
+1. Stop the hub. Keep MongoDB running.
+2. Optionally check what will be imported: `./GADS migrate-mongo --mongo-db=localhost:27017 --data-dir=./gads-data --dry-run`
+3. Run the import: `./GADS migrate-mongo --mongo-db=localhost:27017 --data-dir=./gads-data`
+4. Start the hub with the same `--data-dir` and without the `--mongo-db` flag.
+
+The import copies the configuration (devices, providers and their secrets, users, workspaces, settings, client credentials, custom actions, secret keys) and all uploaded files. Record and file ids are kept, so nothing has to be configured again. **Logs are not imported.**
+
+At the end the command prints how many records it found in MongoDB and how many it imported for each table, and fails if they differ. MongoDB is only read, never changed, so you can keep it as a backup until you are satisfied with the upgrade.
+
+- The import refuses to run when the data folder already holds data. `--force` replaces the configuration and files in the folder with the MongoDB data (existing logs are kept).
+- A hub started with the old `--mongo-db` flag and an empty data folder refuses to start and points to the import command, so an upgrade cannot silently start with no data.
 
 ## UI development
 

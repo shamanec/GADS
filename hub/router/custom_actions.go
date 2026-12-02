@@ -5,12 +5,11 @@ import (
 	"GADS/common/db"
 	"GADS/common/models"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 var validActionTypes = map[string]bool{
@@ -148,7 +147,7 @@ func migrateV1Action(action *models.CustomAction) {
 func GetCustomActions(c *gin.Context) {
 	tenant := c.GetString("tenant")
 
-	actions, err := db.GlobalMongoStore.GetCustomActions(tenant)
+	actions, err := db.GlobalStore.GetCustomActions(tenant)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get custom actions: %s", err))
 		return
@@ -179,7 +178,7 @@ func CreateCustomAction(c *gin.Context) {
 	action.Tenant = tenant
 	action.CreatedBy = username
 
-	if err := db.GlobalMongoStore.CreateCustomAction(&action); err != nil {
+	if err := db.GlobalStore.CreateCustomAction(&action); err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to create custom action: %s", err))
 		return
 	}
@@ -203,12 +202,16 @@ func UpdateCustomAction(c *gin.Context) {
 	}
 
 	updates.Tenant = tenant
-	if err := db.GlobalMongoStore.UpdateCustomAction(id, tenant, &updates); err != nil {
+	if err := db.GlobalStore.UpdateCustomAction(id, tenant, &updates); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			api.NotFound(c, "custom action not found")
+			return
+		}
 		api.InternalError(c, fmt.Sprintf("Failed to update custom action: %s", err))
 		return
 	}
 
-	updated, _ := db.GlobalMongoStore.GetCustomAction(id, tenant)
+	updated, _ := db.GlobalStore.GetCustomAction(id, tenant)
 	api.OK(c, "", updated)
 }
 
@@ -216,7 +219,7 @@ func DeleteCustomAction(c *gin.Context) {
 	tenant := c.GetString("tenant")
 	id := c.Param("id")
 
-	if err := db.GlobalMongoStore.DeleteCustomAction(id, tenant); err != nil {
+	if err := db.GlobalStore.DeleteCustomAction(id, tenant); err != nil {
 		api.NotFound(c, "custom action not found")
 		return
 	}
@@ -228,31 +231,7 @@ func GetUserFavorites(c *gin.Context) {
 	username := c.GetString("username")
 	tenant := c.GetString("tenant")
 
-	favoriteIDs, err := db.GlobalMongoStore.GetUserFavoriteActionIDs(username, tenant)
-	if err != nil {
-		api.InternalError(c, fmt.Sprintf("Failed to fetch favorites: %s", err))
-		return
-	}
-
-	if len(favoriteIDs) == 0 {
-		api.OK(c, "", []models.CustomAction{})
-		return
-	}
-
-	coll := db.GlobalMongoStore.GetCollection("custom_actions")
-	objectIDs := make([]primitive.ObjectID, 0, len(favoriteIDs))
-	for _, id := range favoriteIDs {
-		if oid, err := primitive.ObjectIDFromHex(id); err == nil {
-			objectIDs = append(objectIDs, oid)
-		}
-	}
-
-	filter := bson.M{
-		"_id":    bson.M{"$in": objectIDs},
-		"tenant": tenant,
-	}
-
-	actions, err := db.GetDocuments[models.CustomAction](db.GlobalMongoStore.Ctx, coll, filter, nil)
+	actions, err := db.GlobalStore.GetUserFavoriteActions(username, tenant)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to fetch favorite actions: %s", err))
 		return
@@ -266,19 +245,19 @@ func AddUserFavorite(c *gin.Context) {
 	username := c.GetString("username")
 	tenant := c.GetString("tenant")
 
-	_, err := db.GlobalMongoStore.GetCustomAction(actionID, tenant)
+	_, err := db.GlobalStore.GetCustomAction(actionID, tenant)
 	if err != nil {
 		api.NotFound(c, "Action not found or access denied")
 		return
 	}
 
-	err = db.GlobalMongoStore.AddUserFavoriteAction(username, tenant, actionID)
+	err = db.GlobalStore.AddUserFavoriteAction(username, tenant, actionID)
 	if err != nil {
 		if strings.Contains(err.Error(), "maximum") {
 			api.BadRequest(c, err.Error())
 			return
 		}
-		if strings.Contains(err.Error(), "duplicate key") {
+		if errors.Is(err, db.ErrAlreadyExists) {
 			api.OKMessage(c, "Action is already a favorite")
 			return
 		}
@@ -294,7 +273,7 @@ func RemoveUserFavorite(c *gin.Context) {
 	username := c.GetString("username")
 	tenant := c.GetString("tenant")
 
-	err := db.GlobalMongoStore.RemoveUserFavoriteAction(username, tenant, actionID)
+	err := db.GlobalStore.RemoveUserFavoriteAction(username, tenant, actionID)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to remove favorite: %s", err))
 		return

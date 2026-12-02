@@ -14,8 +14,6 @@ import (
 	"encoding/base64"
 	"sync"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // SecretStoreInterface defines the interface for secret key storage
@@ -24,9 +22,9 @@ type SecretStoreInterface interface {
 	GetSecretKeyByOrigin(origin string) (*SecretKey, error)
 	GetDefaultSecretKey() (*SecretKey, error)
 	GetAllSecretKeys() ([]*SecretKey, error)
-	GetSecretKeyByID(id primitive.ObjectID) (*SecretKey, error)
+	GetSecretKeyByID(id string) (*SecretKey, error)
 	UpdateSecretKey(secretKey *SecretKey, username, justification string) error
-	DisableSecretKey(id primitive.ObjectID, username, justification string) error
+	DisableSecretKey(id string, username, justification string) error
 }
 
 // SecretCache provides an in-memory cache for secret keys

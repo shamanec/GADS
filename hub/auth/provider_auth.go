@@ -32,7 +32,7 @@ const providerNicknameContextKey = "provider_nickname"
 // lookupProvider fetches the provider record holding the secret hash.
 // A variable so the middleware can be tested without a database.
 var lookupProvider = func(nickname string) (models.Provider, error) {
-	return db.GlobalMongoStore.GetProvider(nickname)
+	return db.GlobalStore.GetProvider(nickname)
 }
 
 // GenerateProviderSecret creates a new random provider secret and the hash to store for it.

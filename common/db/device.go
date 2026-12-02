@@ -11,88 +11,112 @@ package db
 
 import (
 	"GADS/common/models"
+	"errors"
 	"fmt"
-
-	"go.mongodb.org/mongo-driver/bson"
 )
 
-func (m *MongoStore) GetDevices() ([]models.DBDevice, error) {
-	coll := m.GetCollection("new_devices")
-	return GetDocuments[models.DBDevice](m.Ctx, coll, bson.D{{}})
+func (s *Store) GetDevices() ([]models.DBDevice, error) {
+	return queryRecords[models.DBDevice](s.main, `SELECT data FROM devices ORDER BY rowid`)
 }
 
-func (m *MongoStore) GetDeviceStreamSettings(udid string) (models.DeviceStreamSettings, error) {
-	coll := m.GetCollection("device_stream_settings")
-	filter := bson.D{{Key: "udid", Value: udid}}
-	return GetDocument[models.DeviceStreamSettings](m.Ctx, coll, filter)
+func (s *Store) GetProviderDevices(providerNickname string) ([]models.DBDevice, error) {
+	return queryRecords[models.DBDevice](s.main, `SELECT data FROM devices WHERE provider = ? ORDER BY rowid`, providerNickname)
 }
 
-func (m *MongoStore) DeleteDevice(udid string) error {
-	coll := m.GetCollection("new_devices")
-	filter := bson.M{"udid": udid}
-	return DeleteDocument(m.Ctx, coll, filter)
+func (s *Store) DeleteDevice(udid string) error {
+	if _, err := s.main.Exec(`DELETE FROM devices WHERE udid = ?`, udid); err != nil {
+		return err
+	}
+	s.publish(TopicDevices, udid)
+	return nil
 }
 
-func (m *MongoStore) AddOrUpdateDevice(device *models.DBDevice) error {
-	coll := m.GetCollection("new_devices")
-	filter := bson.D{{Key: "udid", Value: device.UDID}}
-	return UpsertDocument[models.DBDevice](m.Ctx, coll, filter, *device)
+func (s *Store) AddOrUpdateDevice(device *models.DBDevice) error {
+	encoded, err := encodeRecord(*device)
+	if err != nil {
+		return err
+	}
+	_, err = s.main.Exec(`
+		INSERT INTO devices (udid, provider, workspace_id, data) VALUES (?, ?, ?, ?)
+		ON CONFLICT(udid) DO UPDATE SET provider = excluded.provider, workspace_id = excluded.workspace_id, data = excluded.data`,
+		device.UDID, device.Provider, device.WorkspaceID, encoded)
+	if err != nil {
+		return err
+	}
+	s.publish(TopicDevices, device.UDID)
+	return nil
 }
 
 // UpdateDeviceScreenSize persists only the screen dimensions detected by the provider.
-// A full document upsert would also rewrite configuration fields owned by the hub
+// A full record upsert would also rewrite configuration fields owned by the hub
 // (audio settings, usage, stream type) with the provider's possibly stale in-memory copy.
-func (m *MongoStore) UpdateDeviceScreenSize(udid, screenWidth, screenHeight string) error {
-	coll := m.GetCollection("new_devices")
-	filter := bson.M{"udid": udid}
-	updates := bson.M{"screen_width": screenWidth, "screen_height": screenHeight}
-	return PartialDocumentUpdate(m.Ctx, coll, filter, updates)
+func (s *Store) UpdateDeviceScreenSize(udid, screenWidth, screenHeight string) error {
+	err := modifyRecord(s.main,
+		`SELECT data FROM devices WHERE udid = ?`,
+		`UPDATE devices SET data = ? WHERE udid = ?`,
+		func(device *models.DBDevice) {
+			device.ScreenWidth = screenWidth
+			device.ScreenHeight = screenHeight
+		}, udid)
+	// Updating a device that is not registered changes nothing, it is not a failure
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	s.publish(TopicDevices, udid)
+	return nil
 }
 
-func (m *MongoStore) GetProviderDevices(providerNickname string) ([]models.DBDevice, error) {
-	coll := m.GetCollection("new_devices")
-	filter := bson.M{"provider": providerNickname}
-	return GetDocuments[models.DBDevice](m.Ctx, coll, filter)
+// GetDeviceStreamSettings returns the stream settings saved for a device, or ErrNotFound
+// when the device uses the global ones.
+func (s *Store) GetDeviceStreamSettings(udid string) (models.DeviceStreamSettings, error) {
+	return queryRecord[models.DeviceStreamSettings](s.main, `SELECT data FROM device_stream_settings WHERE udid = ?`, udid)
 }
 
-// This function is meant to update the already existing devices to the new stream type structure
-func (m *MongoStore) EnsureDevicesHaveStreamType() error {
-	dbDevices, err := m.GetDevices()
+func (s *Store) UpdateDeviceStreamSettings(udid string, settings models.DeviceStreamSettings) error {
+	encoded, err := encodeRecord(settings)
+	if err != nil {
+		return err
+	}
+	_, err = s.main.Exec(`
+		INSERT INTO device_stream_settings (udid, data) VALUES (?, ?)
+		ON CONFLICT(udid) DO UPDATE SET data = excluded.data`, udid, encoded)
+	if err != nil {
+		return err
+	}
+	s.publish(TopicSettings, udid)
+	return nil
+}
+
+// EnsureDevicesHaveStreamType updates devices registered by older GADS versions to the
+// current stream type structure.
+func (s *Store) EnsureDevicesHaveStreamType() error {
+	dbDevices, err := s.GetDevices()
 	if err != nil {
 		return fmt.Errorf("EnsureDevicesHaveStreamType: Could not get devices from DB - %s", err)
 	}
 
-	for index, dbDevice := range dbDevices {
-		// Check if the device does not have stream type set
-		if dbDevice.StreamType == "" {
-			fmt.Printf("Updating stream type for device `%s`\n", dbDevice.UDID)
-			if dbDevice.OS == "android" {
-				// Check if the device was previously set to use webrtc and set it to GADS H264 WebRTC, else use MJPEG
-				if dbDevice.UseWebRTCVideo {
-					dbDevices[index].StreamType = models.AndroidWebRTCGadsH264StreamType.ID
-				} else {
-					dbDevices[index].StreamType = models.MJPEGStreamType.ID
-				}
-			} else if dbDevice.OS == "ios" {
-				// For iOS set MJPEG
-				dbDevices[index].StreamType = models.MJPEGStreamType.ID
-			}
+	for deviceIndex := range dbDevices {
+		dbDevice := &dbDevices[deviceIndex]
 
-			err = m.AddOrUpdateDevice(&dbDevices[index])
-			if err != nil {
-				fmt.Printf("Failed updating stream type for device `%s`\n", dbDevice.UDID)
+		switch {
+		case dbDevice.StreamType == "":
+			if dbDevice.OS == "android" && dbDevice.UseWebRTCVideo {
+				// The device was previously set to use WebRTC video
+				dbDevice.StreamType = models.AndroidWebRTCGadsH264StreamType.ID
+			} else if dbDevice.OS == "android" || dbDevice.OS == "ios" {
+				dbDevice.StreamType = models.MJPEGStreamType.ID
 			}
-		} else if dbDevice.StreamType == models.AndroidWebRTCGetStreamStreamTypeId {
+		case dbDevice.StreamType == models.AndroidWebRTCGetStreamStreamTypeId:
 			// The GetStream WebRTC integration was removed - migrate the device to GADS H264 WebRTC
-			fmt.Printf("Migrating device `%s` from removed GetStream WebRTC stream type to GADS H264\n", dbDevice.UDID)
-			dbDevices[index].StreamType = models.AndroidWebRTCGadsH264StreamType.ID
+			dbDevice.StreamType = models.AndroidWebRTCGadsH264StreamType.ID
+		default:
+			// The device already has a current stream type
+			continue
+		}
 
-			err = m.AddOrUpdateDevice(&dbDevices[index])
-			if err != nil {
-				fmt.Printf("Failed updating stream type for device `%s`\n", dbDevice.UDID)
-			}
-		} else {
-			fmt.Printf("Device `%s` already has a stream type, not updating\n", dbDevice.UDID)
+		fmt.Printf("Updating stream type for device `%s`\n", dbDevice.UDID)
+		if err := s.AddOrUpdateDevice(dbDevice); err != nil {
+			fmt.Printf("Failed updating stream type for device `%s`\n", dbDevice.UDID)
 		}
 	}
 

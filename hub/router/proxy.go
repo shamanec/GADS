@@ -174,7 +174,7 @@ func authorizeStoredAppInstall(c *gin.Context) error {
 		return fmt.Errorf("a file_id referencing an uploaded app is required")
 	}
 
-	file, err := db.GlobalMongoStore.GetFileByID(payload.FileID)
+	file, err := db.GlobalStore.GetFileByID(payload.FileID)
 	if err != nil {
 		return fmt.Errorf("no app found with id `%s`", payload.FileID)
 	}
@@ -194,7 +194,7 @@ func ProviderProxyHandler(c *gin.Context) {
 	path := c.Param("path")
 	name := c.Param("name")
 
-	provider, err := db.GlobalMongoStore.GetProvider(name)
+	provider, err := db.GlobalStore.GetProvider(name)
 	if err != nil || provider.Nickname == "" {
 		c.JSON(http.StatusNotFound, fmt.Sprintf("Provider with name `%s` does not exist", name))
 		return

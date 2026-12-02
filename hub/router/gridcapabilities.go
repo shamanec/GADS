@@ -46,7 +46,7 @@ func writeW3CError(c *gin.Context, e *W3CError) {
 	c.JSON(e.HTTPStatus, createErrorResponse(e.Message, e.Code, ""))
 }
 
-// gridStore is the subset of db.GlobalMongoStore the grid handlers use,
+// gridStore is the subset of db.GlobalStore the grid handlers use,
 // as a seam so handlers can be tested with a fake store
 type gridStore interface {
 	GetClientCredentialBySecret(clientSecret string) (models.ClientCredentials, error)

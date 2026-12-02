@@ -60,7 +60,7 @@ func OAuth2TokenEndpoint(c *gin.Context) {
 	}
 
 	origin := auth.GetOriginFromRequest(c)
-	store := db.GlobalMongoStore
+	store := db.GlobalStore
 
 	credential, err := clientcredentials.ValidateCredentials(
 		context.Background(),

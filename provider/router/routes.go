@@ -147,7 +147,7 @@ func installAppFromDisk(platDev devices.PlatformDevice, uploadDir, fileName stri
 }
 
 // InstallStoredApp installs an app that was previously uploaded to the hub and
-// stored in MongoDB GridFS, identified by its file id. The app is downloaded to
+// stored in the hub, identified by its file id. The app is downloaded to
 // the provider folder and installed on the device, then cleaned up.
 func InstallStoredApp(c *gin.Context) {
 	udid := c.Param("udid")

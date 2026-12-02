@@ -14,8 +14,6 @@ import (
 	"context"
 	"errors"
 	"log"
-
-	"go.mongodb.org/mongo-driver/bson"
 )
 
 // CredentialStore defines the interface for client credential storage operations
@@ -23,7 +21,7 @@ type CredentialStore interface {
 	CreateClientCredential(name, description, userID, tenant string) (models.ClientCredentials, error)
 	GetClientCredential(clientID string) (models.ClientCredentials, error)
 	GetClientCredentialsByUser(userID string) ([]models.ClientCredentials, error)
-	UpdateClientCredential(clientID string, updates bson.M) error
+	UpdateClientCredential(clientID, name, description string) error
 	DeactivateClientCredential(clientID string) error
 	ValidateClientCredentials(clientID, clientSecret string) (models.ClientCredentials, error)
 }
@@ -108,14 +106,7 @@ func UpdateCredential(ctx context.Context, store CredentialStore, clientID, name
 		return err
 	}
 
-	// Prepare updates
-	updates := map[string]interface{}{
-		"name":        name,
-		"description": description,
-	}
-
-	// Use existing DB function
-	err = store.UpdateClientCredential(clientID, updates)
+	err = store.UpdateClientCredential(clientID, name, description)
 	if err != nil {
 		log.Printf("Error updating credential %s: %v", clientID, err)
 		return err

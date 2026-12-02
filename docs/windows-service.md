@@ -15,7 +15,7 @@ Before you begin, ensure that you have the following:
 - **Node.js and npm** installed (required for Appium)
 - **Android SDK** installed (if the provider supports managing Android devices)
 - **Appium** installed globally via npm (`npm install -g appium`)
-- Providers must be able to reach the Hub address (the Hub does not connect to Providers), and the Hub must be able to reach MongoDB (Providers do not connect to MongoDB)
+- Providers must be able to reach the Hub address (the Hub does not connect to Providers). No database server is needed - the Hub stores its data in a folder on disk
 
 ## Installation Steps
 
@@ -47,12 +47,12 @@ Create a `gads-hub.xml` file in the same directory as `GADS.exe`:
 
     <!-- Service executable configuration -->
     <executable>GADS.exe</executable>
-    <arguments>hub --host-address=%HUB_HOST_ADDRESS% --port=%HUB_PORT% --mongo-db=%HUB_MONGO_DB%</arguments>
+    <arguments>hub --host-address=%HUB_HOST_ADDRESS% --port=%HUB_PORT% --data-dir=%HUB_DATA_DIR%</arguments>
 
     <!-- Environment variables -->
     <env name="HUB_HOST_ADDRESS" value="YOUR_HUB_HOST_ADDRESS"/>
     <env name="HUB_PORT" value="YOUR_HUB_PORT"/>
-    <env name="HUB_MONGO_DB" value="YOUR_MONGO_DB_HOST:YOUR_MONGO_DB_PORT"/>
+    <env name="HUB_DATA_DIR" value="C:\GADS\gads-data"/>
 
     <!-- Service behavior -->
     <startmode>Automatic</startmode>
@@ -81,7 +81,7 @@ Create a `gads-hub.xml` file in the same directory as `GADS.exe`:
 > **Note:** Adjust the paths in the environment variables to match your system configuration:
 > - `HUB_HOST_ADDRESS`: The host address of the Hub service.
 > - `HUB_PORT`: The port of the Hub service.
-> - `HUB_MONGO_DB`: The MongoDB host and port of the Hub service.
+> - `HUB_DATA_DIR`: The folder where the Hub stores its data - configuration, logs and uploaded files.
 
 #### For GADS Provider
 

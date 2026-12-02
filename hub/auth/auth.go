@@ -123,7 +123,7 @@ func LoginHandler(c *gin.Context) {
 		return
 	}
 
-	user, err := db.GlobalMongoStore.GetUser(creds.Username)
+	user, err := db.GlobalStore.GetUser(creds.Username)
 	if err != nil {
 		api.Unauthorized(c, "Invalid credentials")
 		return
@@ -143,7 +143,7 @@ func LoginHandler(c *gin.Context) {
 	origin := GetOriginFromRequest(c)
 
 	// Get the default tenant
-	defaultTenant, err := db.GlobalMongoStore.GetOrCreateDefaultTenant()
+	defaultTenant, err := db.GlobalStore.GetOrCreateDefaultTenant()
 	if err != nil {
 		api.InternalError(c, "Failed to get default tenant")
 		return
@@ -248,7 +248,7 @@ func ChangePasswordHandler(c *gin.Context) {
 	// A failure fetching the user for a valid token is a server-side problem,
 	// not an auth failure - avoid returning 401 so a transient DB error does
 	// not trip the UI interceptor and log the user out.
-	user, err := db.GlobalMongoStore.GetUser(username)
+	user, err := db.GlobalStore.GetUser(username)
 	if err != nil {
 		api.InternalError(c, "Failed to load user")
 		return
@@ -262,7 +262,7 @@ func ChangePasswordHandler(c *gin.Context) {
 		return
 	}
 
-	if err = db.GlobalMongoStore.UpdateUserPassword(username, creds.NewPassword); err != nil {
+	if err = db.GlobalStore.UpdateUserPassword(username, creds.NewPassword); err != nil {
 		api.InternalError(c, "Failed to update password")
 		return
 	}

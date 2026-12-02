@@ -11,13 +11,11 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 // AdminSecretKeyHistoryHandler returns the audit history
@@ -82,18 +80,11 @@ func AdminSecretKeyHistoryByIDHandler(secretStore *SecretStore) http.HandlerFunc
 			return
 		}
 
-		// Convert to ObjectID
-		id, err := primitive.ObjectIDFromHex(idStr)
-		if err != nil {
-			respondWithError(w, http.StatusBadRequest, "Invalid log ID format")
-			return
-		}
-
 		// Get audit log
 		auditStore := secretStore.GetSecretKeyAuditStore()
-		log, err := auditStore.GetAuditLogByID(id)
+		log, err := auditStore.GetAuditLogByID(idStr)
 		if err != nil {
-			if err == mongo.ErrNoDocuments {
+			if errors.Is(err, ErrAuditLogNotFound) {
 				respondWithError(w, http.StatusNotFound, "Audit log not found")
 			} else {
 				respondWithError(w, http.StatusInternalServerError, "Failed to retrieve audit log")

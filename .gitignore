@@ -20,3 +20,5 @@ design_handoff_gads_modernisation/*
 docs/docs.go
 docs/swagger.json
 docs/swagger.yaml
+# The hub data folder (default --data-dir)
+gads-data/

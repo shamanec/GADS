@@ -12,7 +12,9 @@ package main
 import (
 	"GADS/client/adb"
 	"GADS/hub"
+	"GADS/hub/mongoimport"
 	"GADS/provider"
+	"context"
 	"embed"
 	"fmt"
 	"os"
@@ -37,7 +39,10 @@ func main() {
 			hub.StartHub(cmd.Flags(), AppVersion, uiFiles, resourceFiles)
 		},
 	}
-	hubCmd.Flags().String("mongo-db", "localhost:27017", "The address of the MongoDB instance")
+	hubCmd.Flags().String("data-dir", "./gads-data", "Folder where the hub stores its data - configuration, logs and uploaded files")
+	// The hub no longer connects to MongoDB - the flag is still accepted so the hub can
+	// tell an upgrade from a fresh installation and point to the `migrate-mongo` command
+	hubCmd.Flags().String("mongo-db", "", "Deprecated and ignored - the hub stores its data in the --data-dir folder. Use the `migrate-mongo` command to import data from MongoDB")
 	hubCmd.Flags().String("host-address", "localhost", "The IP address of the host machine")
 	hubCmd.Flags().String("port", "", "The port on which the component should run")
 	hubCmd.Flags().Bool("auth", true, "Enable or disable authentication on hub endpoints, default is `true`")
@@ -91,6 +96,37 @@ func main() {
 	adbTunnelCmd.MarkFlagRequired("username")
 	adbTunnelCmd.MarkFlagRequired("password")
 	rootCmd.AddCommand(adbTunnelCmd)
+
+	// Migrate from MongoDB Command
+	var migrateMongoCmd = &cobra.Command{
+		Use:   "migrate-mongo",
+		Short: "Import the configuration and files of a MongoDB based GADS installation into the hub data folder",
+		Long: "Import the configuration and uploaded files of a GADS installation that stored its data in MongoDB into the hub data folder." +
+			"\nRun it once when upgrading, with the hub stopped. Logs are not imported.",
+		Run: func(cmd *cobra.Command, args []string) {
+			mongoAddress, _ := cmd.Flags().GetString("mongo-db")
+			dataDir, _ := cmd.Flags().GetString("data-dir")
+			dryRun, _ := cmd.Flags().GetBool("dry-run")
+			force, _ := cmd.Flags().GetBool("force")
+
+			err := mongoimport.Run(context.Background(), mongoimport.Options{
+				MongoAddress: mongoAddress,
+				DataDir:      dataDir,
+				DryRun:       dryRun,
+				Force:        force,
+				Output:       os.Stdout,
+			})
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Import failed: %s\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	migrateMongoCmd.Flags().String("mongo-db", "localhost:27017", "The address of the MongoDB instance to import from")
+	migrateMongoCmd.Flags().String("data-dir", "./gads-data", "The hub data folder to import into - pass the same folder to the hub with --data-dir")
+	migrateMongoCmd.Flags().Bool("dry-run", false, "Only show what would be imported, write nothing")
+	migrateMongoCmd.Flags().Bool("force", false, "Replace the configuration and files already present in the data folder. Existing logs are kept")
+	rootCmd.AddCommand(migrateMongoCmd)
 
 	var versionCmd = &cobra.Command{
 		Use:   "version",

@@ -187,7 +187,24 @@ func deviceScreenshot(dev devices.PlatformDevice) (string, error) {
 	}
 }
 
-func deviceSwipe(dev devices.PlatformDevice, x, y, endX, endY float64) (*http.Response, error) {
+// Swipe timing used when the caller does not send its own values
+const (
+	// iOS - seconds the finger rests on the start point before it moves
+	defaultSwipeDelaySeconds = 1
+	// Android - milliseconds the finger takes to travel from the start to the end point
+	defaultSwipeDurationMilliseconds = 500
+)
+
+// deviceSwipe swipes from one point to another.
+// delaySeconds applies to iOS and durationMilliseconds to Android - a value of zero or less selects the default.
+func deviceSwipe(dev devices.PlatformDevice, x, y, endX, endY, delaySeconds, durationMilliseconds float64) (*http.Response, error) {
+	if delaySeconds <= 0 {
+		delaySeconds = defaultSwipeDelaySeconds
+	}
+	if durationMilliseconds <= 0 {
+		durationMilliseconds = defaultSwipeDurationMilliseconds
+	}
+
 	if dev.GetOS() == "ios" {
 		requestBody := struct {
 			X     float64 `json:"startX"`
@@ -200,7 +217,7 @@ func deviceSwipe(dev devices.PlatformDevice, x, y, endX, endY float64) (*http.Re
 			Y:     y,
 			EndX:  endX,
 			EndY:  endY,
-			Delay: 1,
+			Delay: delaySeconds,
 		}
 		actionJSON, err := json.MarshalIndent(requestBody, "", "  ")
 		if err != nil {
@@ -219,7 +236,7 @@ func deviceSwipe(dev devices.PlatformDevice, x, y, endX, endY float64) (*http.Re
 			Y:     y,
 			EndX:  endX,
 			EndY:  endY,
-			Delay: 500,
+			Delay: durationMilliseconds,
 		}
 		actionJSON, err := json.MarshalIndent(requestBody, "", "  ")
 		if err != nil {
@@ -454,7 +471,10 @@ func executeCustomAction(dev devices.PlatformDevice, actionType string, params m
 		y := utils.GetFloat(params, "y", 0)
 		endX := utils.GetFloat(params, "endX", 0)
 		endY := utils.GetFloat(params, "endY", 0)
-		return deviceSwipe(dev, x, y, endX, endY)
+		// Optional timing - zero falls back to the defaults in deviceSwipe
+		delaySeconds := utils.GetFloat(params, "delay", 0)
+		durationMilliseconds := utils.GetFloat(params, "duration", 0)
+		return deviceSwipe(dev, x, y, endX, endY, delaySeconds, durationMilliseconds)
 
 	case "touch_and_hold":
 		x := utils.GetFloat(params, "x", 0)

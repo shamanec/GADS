@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// AppiumPluginLog The plugin sends all logs from the server so we can store them in Mongo without having to parse output from the exec command
+// AppiumPluginLog The plugin sends all logs from the server so we can store them in the hub without having to parse output from the exec command
 func AppiumPluginLog(c *gin.Context) {
 	udid := c.Param("udid")
 	if _, ok := devices.DevManager.Get(udid); ok {

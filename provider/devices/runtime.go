@@ -33,7 +33,7 @@ const (
 // Each concrete device type (AndroidDevice, IOSDevice, etc.) embeds this struct
 // to inherit common state and accessor methods.
 type RuntimeState struct {
-	// DB model — the MongoDB device record, owned by this RuntimeState
+	// DB model — the device record registered in the hub, owned by this RuntimeState
 	DBDevice models.DBDevice
 
 	// Infrastructure

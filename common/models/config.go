@@ -112,7 +112,7 @@ type ProviderData struct {
 type HubConfig struct {
 	HostAddress        string `json:"host_address"`
 	Port               string `json:"port"`
-	MongoDB            string `json:"mongo_db"`
+	DataDir            string `json:"data_dir"`
 	OSTempDir          string `json:"-"`
 	FilesTempDir       string `json:"-"`
 	OS                 string `json:"os"`

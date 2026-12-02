@@ -18,8 +18,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -36,25 +34,26 @@ func init() {
 	providerConfigVersion.Store(time.Now().UnixMilli())
 }
 
-// providerConfigVersionMiddleware bumps the provider config version after every
-// successful modifying request to an admin endpoint. The version is deliberately
-// global and coarse - an unnecessary re-fetch by a provider is cheap, while a
-// handler that forgets to signal a change would leave providers on stale configuration.
-func providerConfigVersionMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Next()
+// WatchProviderConfigChanges bumps the provider config version whenever the store
+// reports a change to records that end up in a provider's configuration. It runs until
+// the store is closed, so it is started once in its own goroutine at hub startup.
+//
+// The version is deliberately global and coarse - an unnecessary re-fetch by a provider
+// is cheap. Because it follows the store and not the HTTP handlers, a new endpoint that
+// modifies configuration cannot forget to signal the change.
+func WatchProviderConfigChanges(store *db.Store) {
+	changes, unsubscribe := store.Subscribe(db.TopicDevices, db.TopicProviders, db.TopicSettings, db.TopicWorkspaces)
+	defer unsubscribe()
 
-		isModifyingRequest := c.Request.Method != http.MethodGet && c.Request.Method != http.MethodOptions
-		isAdminEndpoint := strings.HasPrefix(c.Request.URL.Path, "/admin/")
-		if isModifyingRequest && isAdminEndpoint && c.Writer.Status() < http.StatusBadRequest {
+	for {
+		select {
+		case <-changes:
 			providerConfigVersion.Add(1)
+		case <-store.Done():
+			return
 		}
 	}
 }
-
-// appiumLogCollectionsReady remembers the device UDIDs whose Appium log collection
-// was already ensured, so the check hits the database once per device per hub run
-var appiumLogCollectionsReady sync.Map
 
 // providerOwnsDevice reports whether the device is registered to the provider.
 // Ephemeral devices are covered as well - their store entry carries the provider
@@ -86,7 +85,7 @@ func providerMayWriteLogCollection(providerNickname, collectionName string) bool
 	}
 
 	// Not a known device - refuse it if it is another provider's nickname
-	otherProvider, err := db.GlobalMongoStore.GetProvider(collectionName)
+	otherProvider, err := db.GlobalStore.GetProvider(collectionName)
 	if err == nil && otherProvider.Nickname != "" {
 		return false
 	}
@@ -102,19 +101,19 @@ func GetProviderBootstrap(c *gin.Context) {
 	// runs the provider ends up with an older version number and simply fetches again
 	configVersion := providerConfigVersion.Load()
 
-	provider, err := db.GlobalMongoStore.GetProvider(nickname)
+	provider, err := db.GlobalStore.GetProvider(nickname)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get provider data - %s", err))
 		return
 	}
 
-	defaultWorkspace, err := db.GlobalMongoStore.GetDefaultWorkspace()
+	defaultWorkspace, err := db.GlobalStore.GetDefaultWorkspace()
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get default workspace - %s", err))
 		return
 	}
 
-	providerDevices, err := db.GlobalMongoStore.GetProviderDevices(nickname)
+	providerDevices, err := db.GlobalStore.GetProviderDevices(nickname)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get provider devices - %s", err))
 		return
@@ -136,27 +135,27 @@ func GetProviderBootstrap(c *gin.Context) {
 			needsPersisting = true
 		}
 		if needsPersisting {
-			if err := db.GlobalMongoStore.AddOrUpdateDevice(dbDevice); err != nil {
+			if err := db.GlobalStore.AddOrUpdateDevice(dbDevice); err != nil {
 				api.InternalError(c, fmt.Sprintf("Failed to update device `%s` - %s", dbDevice.UDID, err))
 				return
 			}
 		}
 
 		// Only devices with their own settings get an entry - a lookup error means there are none
-		settings, err := db.GlobalMongoStore.GetDeviceStreamSettings(dbDevice.UDID)
+		settings, err := db.GlobalStore.GetDeviceStreamSettings(dbDevice.UDID)
 		if err == nil {
 			deviceStreamSettings[dbDevice.UDID] = settings
 		}
 	}
 
-	globalStreamSettings, err := db.GlobalMongoStore.GetGlobalStreamSettings()
+	globalStreamSettings, err := db.GlobalStore.GetGlobalStreamSettings()
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get global stream settings - %s", err))
 		return
 	}
 
 	// Providers build their WebRTC ICE servers from the TURN settings - they have no database to read them from
-	turnConfig, err := db.GlobalMongoStore.GetTURNConfig()
+	turnConfig, err := db.GlobalStore.GetTURNConfig()
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get TURN config - %s", err))
 		return
@@ -189,7 +188,7 @@ func ProviderUpdateDeviceScreenSize(c *gin.Context) {
 		return
 	}
 
-	if err := db.GlobalMongoStore.UpdateDeviceScreenSize(udid, screenSize.ScreenWidth, screenSize.ScreenHeight); err != nil {
+	if err := db.GlobalStore.UpdateDeviceScreenSize(udid, screenSize.ScreenWidth, screenSize.ScreenHeight); err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to update device screen size - %s", err))
 		return
 	}
@@ -214,7 +213,7 @@ func ProviderUpdateDeviceStreamSettings(c *gin.Context) {
 		return
 	}
 
-	if err := db.GlobalMongoStore.UpdateDeviceStreamSettings(udid, settings); err != nil {
+	if err := db.GlobalStore.UpdateDeviceStreamSettings(udid, settings); err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to update device stream settings - %s", err))
 		return
 	}
@@ -239,7 +238,7 @@ func ProviderAddLogs(c *gin.Context) {
 		for logIndex := range providerLogs {
 			providerLogs[logIndex].Host = nickname
 		}
-		if err := db.GlobalMongoStore.AddProviderLogs(collectionName, providerLogs); err != nil {
+		if err := db.GlobalStore.AddProviderLogs(collectionName, providerLogs); err != nil {
 			api.InternalError(c, fmt.Sprintf("Failed to store provider logs - %s", err))
 			return
 		}
@@ -249,14 +248,7 @@ func ProviderAddLogs(c *gin.Context) {
 		if !providerMayWriteLogCollection(nickname, udid) || udid == nickname {
 			continue
 		}
-		if _, alreadyEnsured := appiumLogCollectionsReady.Load(udid); !alreadyEnsured {
-			if err := db.GlobalMongoStore.EnsureAppiumLogCollection(udid); err != nil {
-				api.InternalError(c, fmt.Sprintf("Failed to prepare Appium logs storage - %s", err))
-				return
-			}
-			appiumLogCollectionsReady.Store(udid, struct{}{})
-		}
-		if err := db.GlobalMongoStore.AddAppiumLogs(udid, appiumLogs); err != nil {
+		if err := db.GlobalStore.AddAppiumLogs(udid, appiumLogs); err != nil {
 			api.InternalError(c, fmt.Sprintf("Failed to store Appium logs - %s", err))
 			return
 		}
@@ -269,7 +261,7 @@ func ProviderAddLogs(c *gin.Context) {
 func ProviderDownloadFileByID(c *gin.Context) {
 	fileID := c.Param("id")
 
-	fileReader, fileSize, err := db.GlobalMongoStore.OpenFileByID(fileID)
+	fileReader, fileSize, err := db.GlobalStore.OpenFileByID(fileID)
 	if err != nil {
 		api.NotFound(c, fmt.Sprintf("File with id `%s` could not be opened - %s", fileID, err))
 		return
@@ -281,7 +273,7 @@ func ProviderDownloadFileByID(c *gin.Context) {
 func ProviderDownloadFileByName(c *gin.Context) {
 	fileName := c.Param("name")
 
-	fileReader, fileSize, err := db.GlobalMongoStore.OpenFileByName(fileName)
+	fileReader, fileSize, err := db.GlobalStore.OpenFileByName(fileName)
 	if err != nil {
 		api.NotFound(c, fmt.Sprintf("File `%s` could not be opened - %s", fileName, err))
 		return
@@ -310,7 +302,7 @@ func streamFileToProvider(c *gin.Context, fileReader io.ReadCloser, fileSize int
 func RegenerateProviderSecret(c *gin.Context) {
 	nickname := c.Param("nickname")
 
-	provider, err := db.GlobalMongoStore.GetProvider(nickname)
+	provider, err := db.GlobalStore.GetProvider(nickname)
 	if err != nil || provider.Nickname == "" {
 		api.NotFound(c, fmt.Sprintf("Provider with nickname `%s` does not exist", nickname))
 		return
@@ -322,7 +314,7 @@ func RegenerateProviderSecret(c *gin.Context) {
 		return
 	}
 
-	if err := db.GlobalMongoStore.SetProviderSecretHash(nickname, secretHash); err != nil {
+	if err := db.GlobalStore.SetProviderSecretHash(nickname, secretHash); err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to store the provider secret - %s", err))
 		return
 	}

@@ -11,68 +11,97 @@ package db
 
 import (
 	"GADS/common/models"
+	"database/sql"
+	"errors"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson"
 )
 
-func (m *MongoStore) GetProvider(providerNickname string) (models.Provider, error) {
-	coll := m.GetCollection("providers")
-	filter := bson.D{{Key: "nickname", Value: providerNickname}}
-	return GetDocument[models.Provider](m.Ctx, coll, filter)
-}
+// The secret hash is never part of a provider's JSON, so it is stored in its own
+// column and put back on the record when a provider is read.
 
-func (m *MongoStore) GetAllProviders() ([]models.Provider, error) {
-	coll := m.GetCollection("providers")
-	return GetDocuments[models.Provider](m.Ctx, coll, bson.D{{}})
-}
-
-func (m *MongoStore) AddOrUpdateProvider(provider models.Provider) error {
-	coll := m.GetCollection("providers")
-	filter := bson.D{{Key: "nickname", Value: provider.Nickname}}
-	return UpsertDocument[models.Provider](m.Ctx, coll, filter, provider)
-}
-
-func (m *MongoStore) DeleteProvider(nickname string) error {
-	coll := m.GetCollection("providers")
-	filter := bson.M{"nickname": nickname}
-	return DeleteDocument(m.Ctx, coll, filter)
-}
-
-func (m *MongoStore) UpdateProviderTimestamp(nickname string) error {
-	coll := m.GetCollection("providers")
-	filter := bson.M{"nickname": nickname}
-	updates := bson.M{
-		"last_updated": time.Now().UnixMilli(),
+func (s *Store) GetProvider(providerNickname string) (models.Provider, error) {
+	var encoded, secretHash string
+	err := s.main.QueryRow(`SELECT data, secret_hash FROM providers WHERE nickname = ?`, providerNickname).Scan(&encoded, &secretHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.Provider{}, ErrNotFound
 	}
-	return PartialDocumentUpdate(m.Ctx, coll, filter, updates)
+	if err != nil {
+		return models.Provider{}, err
+	}
+
+	provider, err := decodeRecord[models.Provider](encoded)
+	if err != nil {
+		return models.Provider{}, err
+	}
+	provider.SecretHash = secretHash
+	return provider, nil
+}
+
+func (s *Store) GetAllProviders() ([]models.Provider, error) {
+	rows, err := s.main.Query(`SELECT data, secret_hash FROM providers ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	providers := []models.Provider{}
+	for rows.Next() {
+		var encoded, secretHash string
+		if err := rows.Scan(&encoded, &secretHash); err != nil {
+			return nil, err
+		}
+		provider, err := decodeRecord[models.Provider](encoded)
+		if err != nil {
+			return nil, err
+		}
+		provider.SecretHash = secretHash
+		providers = append(providers, provider)
+	}
+	return providers, rows.Err()
+}
+
+// AddOrUpdateProvider stores the provider configuration. The secret hash is left as it
+// is - it only changes through SetProviderSecretHash.
+func (s *Store) AddOrUpdateProvider(provider models.Provider) error {
+	encoded, err := encodeRecord(provider)
+	if err != nil {
+		return err
+	}
+	_, err = s.main.Exec(`
+		INSERT INTO providers (nickname, data) VALUES (?, ?)
+		ON CONFLICT(nickname) DO UPDATE SET data = excluded.data`, provider.Nickname, encoded)
+	if err != nil {
+		return err
+	}
+	s.publish(TopicProviders, provider.Nickname)
+	return nil
+}
+
+func (s *Store) DeleteProvider(nickname string) error {
+	if _, err := s.main.Exec(`DELETE FROM providers WHERE nickname = ?`, nickname); err != nil {
+		return err
+	}
+	s.publish(TopicProviders, nickname)
+	return nil
+}
+
+// UpdateProviderTimestamp records that the provider just reported to the hub.
+// No event is published - this happens every second and changes no configuration.
+func (s *Store) UpdateProviderTimestamp(nickname string) error {
+	err := modifyRecord(s.main,
+		`SELECT data FROM providers WHERE nickname = ?`,
+		`UPDATE providers SET data = ? WHERE nickname = ?`,
+		func(provider *models.Provider) {
+			provider.LastUpdatedTimestamp = time.Now().UnixMilli()
+		}, nickname)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 // SetProviderSecretHash stores the hash of the secret the provider authenticates to the hub with.
-func (m *MongoStore) SetProviderSecretHash(nickname, secretHash string) error {
-	coll := m.GetCollection("providers")
-	filter := bson.M{"nickname": nickname}
-	updates := bson.M{"secret_hash": secretHash}
-	return PartialDocumentUpdate(m.Ctx, coll, filter, updates)
-}
-
-// This is a temporary function that will update all current provider configurations that do not have the new `setup_appium_servers` property.
-// It will set it to true by default so we do not break the setup for people that already have it from a previous version
-func (m *MongoStore) InitializeProviderSetupAppiumServers() (int64, error) {
-	coll := m.GetCollection("providers")
-
-	filter := bson.M{
-		"setup_appium_servers": bson.M{"$exists": false},
-	}
-
-	update := bson.M{
-		"$set": bson.M{"setup_appium_servers": true},
-	}
-
-	updateResult, err := coll.UpdateMany(m.Ctx, filter, update)
-	if err != nil {
-		return 0, err
-	}
-
-	return updateResult.ModifiedCount, nil
+func (s *Store) SetProviderSecretHash(nickname, secretHash string) error {
+	_, err := s.main.Exec(`UPDATE providers SET secret_hash = ? WHERE nickname = ?`, secretHash, nickname)
+	return err
 }

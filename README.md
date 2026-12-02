@@ -134,9 +134,8 @@ GADS, including both open source and obfuscated proprietary components, is freel
 >
 > Before getting started, make sure you have the following:
 >
-> - A **MongoDB** instance (v6.0 recommended)
 > - Providers that can reach the Hub address - they connect to the Hub, so they can be on another network or behind NAT and need no open inbound ports
-> - Network connectivity between the Hub and MongoDB (Providers do not connect to MongoDB)
+> - No database server is needed - the Hub stores its data in a folder on disk
 >
 > ---
 
@@ -182,18 +181,11 @@ go build -tags ui .
 
 ### 🛠️ Common setup
 
-#### 🌱 MongoDB
+#### 🌱 Data storage
 
-The hub uses MongoDB for storing configuration, files and logs. Only the hub connects to it - providers get everything they need from the hub.
-You can either run MongoDB in a docker container:
+The hub stores its configuration, logs and uploaded files in a folder on disk (`--data-dir`, default `./gads-data`) - there is no database server to install. Providers store nothing, they get everything they need from the hub.
 
-- You need to have Docker(Docker Desktop on macOS, Windows) installed.
-- Execute `docker run -d --restart=always --name mongodb -p 27017:27017 mongo:6.0`. This will pull the official MongoDB 6.0 image from Docker Hub and start a container binding ports `27017` for the MongoDB instance.
-- You can use MongoDB Compass or another tool to access the db if needed.
-
-or
-
-- Start MongoDB instance in the way you prefer
+Upgrading from a version that used MongoDB? Import your existing data once with `./GADS migrate-mongo` - see [Upgrading from a MongoDB based version](./docs/hub.md#upgrading-from-a-mongodb-based-version).
 
 #### ⚙️ Hub setup
 

@@ -14,17 +14,21 @@ import (
 	"GADS/common/db"
 	"GADS/common/models"
 	"GADS/hub/auth"
+	"errors"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
 )
+
+// newSecretStore returns the JWT secret key store on the hub's configuration database.
+func newSecretStore() *auth.SecretStore {
+	return auth.NewSecretStore(db.GlobalStore.SQL())
+}
 
 func secretKeyToResponse(key *auth.SecretKey) models.SecretKeyResponse {
 	return models.SecretKeyResponse{
-		ID:                    key.ID.Hex(),
+		ID:                    key.ID,
 		Origin:                key.Origin,
 		IsDefault:             key.IsDefault,
 		CreatedAt:             key.CreatedAt.Format(time.RFC3339),
@@ -47,7 +51,7 @@ func secretKeyToResponse(key *auth.SecretKey) models.SecretKeyResponse {
 // @Router       /admin/secret-keys [get]
 func GetSecretKeys(c *gin.Context) {
 	// Get secret keys from database
-	store := auth.NewSecretStore(db.GlobalMongoStore.GetDefaultDatabase())
+	store := newSecretStore()
 	keys, err := store.GetAllSecretKeys()
 	if err != nil {
 		api.InternalError(c, "Failed to get secret keys")
@@ -109,7 +113,7 @@ func AddSecretKey(c *gin.Context) {
 	}
 
 	// Add secret key to database
-	store := auth.NewSecretStore(db.GlobalMongoStore.GetDefaultDatabase())
+	store := newSecretStore()
 	err := store.AddSecretKey(secretKey, username, request.Justification)
 	if err != nil {
 		if err == auth.ErrDuplicateOrigin {
@@ -154,11 +158,6 @@ func UpdateSecretKey(c *gin.Context) {
 
 	// Get ID from path
 	id := c.Param("id")
-	objectID, err := primitive.ObjectIDFromHex(id)
-	if err != nil {
-		api.BadRequest(c, "Invalid ID")
-		return
-	}
 
 	// Parse request body
 	var request struct {
@@ -174,8 +173,8 @@ func UpdateSecretKey(c *gin.Context) {
 	}
 
 	// Get secret key from database
-	store := auth.NewSecretStore(db.GlobalMongoStore.GetDefaultDatabase())
-	secretKey, err := store.GetSecretKeyByID(objectID)
+	store := newSecretStore()
+	secretKey, err := store.GetSecretKeyByID(id)
 	if err != nil {
 		if err == auth.ErrSecretKeyNotFound {
 			api.NotFound(c, "Secret key not found")
@@ -240,11 +239,6 @@ func DisableSecretKey(c *gin.Context) {
 
 	// Get ID from path
 	id := c.Param("id")
-	objectID, err := primitive.ObjectIDFromHex(id)
-	if err != nil {
-		api.BadRequest(c, "Invalid ID")
-		return
-	}
 
 	// Parse request body to get justification (optional)
 	var request struct {
@@ -256,8 +250,8 @@ func DisableSecretKey(c *gin.Context) {
 	}
 
 	// Disable secret key
-	store := auth.NewSecretStore(db.GlobalMongoStore.GetDefaultDatabase())
-	err = store.DisableSecretKey(objectID, username, request.Justification)
+	store := newSecretStore()
+	err := store.DisableSecretKey(id, username, request.Justification)
 	if err != nil {
 		if err == auth.ErrSecretKeyNotFound {
 			api.NotFound(c, "Secret key not found")
@@ -340,7 +334,7 @@ func GetSecretKeyHistory(c *gin.Context) {
 	}
 
 	// Get history
-	store := auth.NewSecretStore(db.GlobalMongoStore.GetDefaultDatabase())
+	store := newSecretStore()
 	auditStore := store.GetSecretKeyAuditStore()
 	logs, total, err := auditStore.GetHistory(page, limit, filters)
 	if err != nil {
@@ -379,19 +373,12 @@ func GetSecretKeyHistoryByID(c *gin.Context) {
 		return
 	}
 
-	// Convert to ObjectID
-	objectID, err := primitive.ObjectIDFromHex(id)
-	if err != nil {
-		api.BadRequest(c, "Invalid log ID format")
-		return
-	}
-
 	// Fetch audit record
-	store := auth.NewSecretStore(db.GlobalMongoStore.GetDefaultDatabase())
+	store := newSecretStore()
 	auditStore := store.GetSecretKeyAuditStore()
-	log, err := auditStore.GetAuditLogByID(objectID)
+	log, err := auditStore.GetAuditLogByID(id)
 	if err != nil {
-		if err == mongo.ErrNoDocuments {
+		if errors.Is(err, auth.ErrAuditLogNotFound) {
 			api.NotFound(c, "Audit log not found")
 		} else {
 			api.InternalError(c, "Failed to retrieve audit log")

@@ -20,6 +20,7 @@ import (
 	"GADS/hub/tunnel"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -35,8 +36,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 var netClient = &http.Client{
@@ -102,7 +101,7 @@ func GetAppiumLogs(c *gin.Context) {
 		return
 	}
 
-	logs, err := db.GlobalMongoStore.GetAppiumLogs(collectionName, logLimit)
+	logs, err := db.GlobalStore.GetAppiumLogs(collectionName, logLimit)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get logs - %s", err))
 		return
@@ -136,7 +135,7 @@ func GetProviderLogs(c *gin.Context) {
 		return
 	}
 
-	logs, err := db.GlobalMongoStore.GetProviderLogs(collectionName, logLimit)
+	logs, err := db.GlobalStore.GetProviderLogs(collectionName, logLimit)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get logs - %s", err))
 		return
@@ -182,8 +181,8 @@ func AddUser(c *gin.Context) {
 		return
 	}
 
-	dbUser, err := db.GlobalMongoStore.GetUser(user.Username)
-	if err != nil && err != mongo.ErrNoDocuments {
+	dbUser, err := db.GlobalStore.GetUser(user.Username)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		api.InternalError(c, "Failed checking for user in db - "+err.Error())
 		return
 	}
@@ -193,7 +192,7 @@ func AddUser(c *gin.Context) {
 		return
 	}
 
-	err = db.GlobalMongoStore.AddOrUpdateUser(user)
+	err = db.GlobalStore.AddOrUpdateUser(user)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed adding/updating user - %s", err))
 		return
@@ -234,8 +233,8 @@ func UpdateUser(c *gin.Context) {
 		return
 	}
 
-	dbUser, err := db.GlobalMongoStore.GetUser(user.Username)
-	if err != nil && err != mongo.ErrNoDocuments {
+	dbUser, err := db.GlobalStore.GetUser(user.Username)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		api.InternalError(c, "Failed checking for user in db - "+err.Error())
 		return
 	}
@@ -245,7 +244,7 @@ func UpdateUser(c *gin.Context) {
 		return
 	}
 
-	err = db.GlobalMongoStore.AddOrUpdateUser(user)
+	err = db.GlobalStore.AddOrUpdateUser(user)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed adding/updating user - %s", err))
 		return
@@ -268,7 +267,7 @@ func UpdateUser(c *gin.Context) {
 func DeleteUser(c *gin.Context) {
 	nickname := c.Param("nickname")
 
-	err := db.GlobalMongoStore.DeleteUser(nickname)
+	err := db.GlobalStore.DeleteUser(nickname)
 	if err != nil {
 		api.InternalError(c, "Failed to delete user - "+err.Error())
 		return
@@ -288,7 +287,7 @@ func DeleteUser(c *gin.Context) {
 // @Security     BearerAuth
 // @Router       /admin/providers [get]
 func GetProviders(c *gin.Context) {
-	providers, _ := db.GlobalMongoStore.GetAllProviders()
+	providers, _ := db.GlobalStore.GetAllProviders()
 	for providerIndex := range providers {
 		providers[providerIndex].Connected = tunnel.Providers.Connected(providers[providerIndex].Nickname)
 	}
@@ -298,7 +297,7 @@ func GetProviders(c *gin.Context) {
 
 func GetProviderInfo(c *gin.Context) {
 	providerName := c.Param("name")
-	providers, _ := db.GlobalMongoStore.GetAllProviders()
+	providers, _ := db.GlobalStore.GetAllProviders()
 	for _, provider := range providers {
 		if provider.Nickname == providerName {
 			api.OK(c, "Successfully retrieved providers data", provider)
@@ -339,7 +338,7 @@ func AddProvider(c *gin.Context) {
 		api.BadRequest(c, "Missing or invalid nickname")
 		return
 	}
-	providerDB, _ := db.GlobalMongoStore.GetProvider(provider.Nickname)
+	providerDB, _ := db.GlobalStore.GetProvider(provider.Nickname)
 	if providerDB.Nickname == provider.Nickname {
 		api.BadRequest(c, "Provider with this nickname already exists")
 		return
@@ -352,13 +351,13 @@ func AddProvider(c *gin.Context) {
 
 	provider.RegularizeProviderState()
 
-	err = db.GlobalMongoStore.AddOrUpdateProvider(provider)
+	err = db.GlobalStore.AddOrUpdateProvider(provider)
 	if err != nil {
 		api.InternalError(c, "Could not create provider")
 		return
 	}
 
-	providersDB, _ := db.GlobalMongoStore.GetAllProviders()
+	providersDB, _ := db.GlobalStore.GetAllProviders()
 	api.OK(c, "Successfully added provider", providersDB)
 }
 
@@ -400,7 +399,7 @@ func UpdateProvider(c *gin.Context) {
 
 	provider.RegularizeProviderState()
 
-	err = db.GlobalMongoStore.AddOrUpdateProvider(provider)
+	err = db.GlobalStore.AddOrUpdateProvider(provider)
 	if err != nil {
 		api.InternalError(c, "Could not update provider")
 		return
@@ -422,7 +421,7 @@ func UpdateProvider(c *gin.Context) {
 func DeleteProvider(c *gin.Context) {
 	nickname := c.Param("nickname")
 
-	err := db.GlobalMongoStore.DeleteProvider(nickname)
+	err := db.GlobalStore.DeleteProvider(nickname)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to delete provider from DB - %s", err))
 		return
@@ -445,7 +444,7 @@ func ProviderInfoSSE(c *gin.Context) {
 	nickname := c.Param("nickname")
 
 	c.Stream(func(w io.Writer) bool {
-		providerData, _ := db.GlobalMongoStore.GetProvider(nickname)
+		providerData, _ := db.GlobalStore.GetProvider(nickname)
 
 		jsonData, _ := json.Marshal(&providerData)
 
@@ -662,16 +661,16 @@ func uploadIPAFile(c *gin.Context, fileType, noun string) {
 	}
 	defer openedFile.Close()
 
-	metadata := bson.M{
-		"type":          fileType,
-		"description":   c.PostForm("description"),
-		"uploaded_by":   c.GetString("username"),
-		"original_name": file.Filename,
+	metadata := models.DBFileMetadata{
+		Type:         fileType,
+		Description:  c.PostForm("description"),
+		UploadedBy:   c.GetString("username"),
+		OriginalName: file.Filename,
 	}
 
-	err = db.GlobalMongoStore.UploadFileWithMetadata(openedFile, uuid.NewString(), metadata, false)
+	_, err = db.GlobalStore.UploadFile(openedFile, uuid.NewString(), metadata, false)
 	if err != nil {
-		api.InternalError(c, fmt.Sprintf("Failed to upload %s to MongoDB - %s", noun, err))
+		api.InternalError(c, fmt.Sprintf("Failed to upload %s - %s", noun, err))
 		return
 	}
 
@@ -680,7 +679,7 @@ func uploadIPAFile(c *gin.Context, fileType, noun string) {
 
 // UploadWebDriverAgentFile godoc
 // @Summary      Upload a WebDriverAgent IPA
-// @Description  Upload a WebDriverAgent IPA to MongoDB. Multiple IPAs can coexist; each is stored under a unique generated name with an optional description and the uploader recorded.
+// @Description  Upload a WebDriverAgent IPA to the hub. Multiple IPAs can coexist; each is stored under a unique generated name with an optional description and the uploader recorded.
 // @Tags         Hub - Admin - Files
 // @Accept       multipart/form-data
 // @Produce      json
@@ -697,7 +696,7 @@ func UploadWebDriverAgentFile(c *gin.Context) {
 
 // UploadBroadcastFile godoc
 // @Summary      Upload a broadcast extension IPA
-// @Description  Upload a GADS broadcast extension IPA to MongoDB. Multiple IPAs can coexist; each is stored under a unique generated name with an optional description and the uploader recorded.
+// @Description  Upload a GADS broadcast extension IPA to the hub. Multiple IPAs can coexist; each is stored under a unique generated name with an optional description and the uploader recorded.
 // @Tags         Hub - Admin - Files
 // @Accept       multipart/form-data
 // @Produce      json
@@ -855,13 +854,13 @@ func signAndUploadIPAFile(c *gin.Context, fileType, noun string) {
 	}
 	defer signedFile.Close()
 
-	metadata := bson.M{
-		"type":          fileType,
-		"description":   c.PostForm("description"),
-		"uploaded_by":   c.GetString("username"),
-		"original_name": ipaFile.Filename,
+	metadata := models.DBFileMetadata{
+		Type:         fileType,
+		Description:  c.PostForm("description"),
+		UploadedBy:   c.GetString("username"),
+		OriginalName: ipaFile.Filename,
 	}
-	if err := db.GlobalMongoStore.UploadFileWithMetadata(signedFile, uuid.NewString(), metadata, false); err != nil {
+	if _, err := db.GlobalStore.UploadFile(signedFile, uuid.NewString(), metadata, false); err != nil {
 		api.InternalError(c, fmt.Sprintf("IPA signed but failed to store it - %s", err))
 		return
 	}
@@ -947,16 +946,16 @@ func UploadSupervisionProfile(c *gin.Context) {
 	}
 	defer openedFile.Close()
 
-	metadata := bson.M{
-		"type":          "supervision",
-		"uploaded_by":   c.GetString("username"),
-		"original_name": file.Filename,
+	metadata := models.DBFileMetadata{
+		Type:         "supervision",
+		UploadedBy:   c.GetString("username"),
+		OriginalName: file.Filename,
 	}
 
 	// The supervision profile is a single fixed-name file - force replace it.
-	err = db.GlobalMongoStore.UploadFileWithMetadata(openedFile, "supervision.p12", metadata, true)
+	_, err = db.GlobalStore.UploadFile(openedFile, "supervision.p12", metadata, true)
 	if err != nil {
-		api.InternalError(c, fmt.Sprintf("Failed to upload supervision profile to MongoDB - %s", err))
+		api.InternalError(c, fmt.Sprintf("Failed to upload supervision profile - %s", err))
 		return
 	}
 
@@ -965,7 +964,7 @@ func UploadSupervisionProfile(c *gin.Context) {
 
 // DeleteFile godoc
 // @Summary      Delete a file
-// @Description  Delete a file stored in MongoDB GridFS by its id
+// @Description  Delete a file stored in the hub by its id
 // @Tags         Hub - Admin - Files
 // @Produce      json
 // @Param        id   path      string  true  "File id"
@@ -980,7 +979,7 @@ func DeleteFile(c *gin.Context) {
 		api.BadRequest(c, "No file id provided")
 		return
 	}
-	if err := db.GlobalMongoStore.DeleteFileByID(id); err != nil {
+	if err := db.GlobalStore.DeleteFileByID(id); err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to delete file - %s", err))
 		return
 	}
@@ -989,7 +988,7 @@ func DeleteFile(c *gin.Context) {
 
 // GetApps godoc
 // @Summary      List uploaded device apps
-// @Description  Retrieve the uploaded app files (apk/ipa/zip) stored in MongoDB GridFS for installing on devices
+// @Description  Retrieve the uploaded app files (apk/ipa/zip) stored in the hub for installing on devices
 // @Tags         Hub - Apps
 // @Produce      json
 // @Success      200  {object}  models.FileListResponse
@@ -997,7 +996,7 @@ func DeleteFile(c *gin.Context) {
 // @Security     BearerAuth
 // @Router       /apps [get]
 func GetApps(c *gin.Context) {
-	files, err := db.GlobalMongoStore.GetFilesByType("app")
+	files, err := db.GlobalStore.GetFilesByType("app")
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to retrieve apps - %s", err))
 		return
@@ -1018,7 +1017,7 @@ func GetApps(c *gin.Context) {
 
 // UploadApp godoc
 // @Summary      Upload a device app
-// @Description  Upload an .apk/.ipa/.zip/.wgt/.ipk to MongoDB GridFS. Multiple builds can coexist; each is stored under a unique generated name with an optional description and the uploader recorded, to be installed on devices later. The response result contains the new file's id.
+// @Description  Upload an .apk/.ipa/.zip/.wgt/.ipk to the hub. Multiple builds can coexist; each is stored under a unique generated name with an optional description and the uploader recorded, to be installed on devices later. The response result contains the new file's id.
 // @Tags         Hub - Apps
 // @Accept       multipart/form-data
 // @Produce      json
@@ -1056,17 +1055,17 @@ func UploadApp(c *gin.Context) {
 	}
 	defer openedFile.Close()
 
-	metadata := bson.M{
-		"type":          "app",
-		"description":   c.PostForm("description"),
-		"uploaded_by":   c.GetString("username"),
-		"original_name": file.Filename,
-		"tenant":        c.GetString("tenant"),
+	metadata := models.DBFileMetadata{
+		Type:         "app",
+		Description:  c.PostForm("description"),
+		UploadedBy:   c.GetString("username"),
+		OriginalName: file.Filename,
+		Tenant:       c.GetString("tenant"),
 	}
 
-	fileID, err := db.GlobalMongoStore.UploadFileWithMetadataReturningID(openedFile, uuid.NewString(), metadata, false)
+	fileID, err := db.GlobalStore.UploadFile(openedFile, uuid.NewString(), metadata, false)
 	if err != nil {
-		api.InternalError(c, fmt.Sprintf("Failed to upload app to MongoDB - %s", err))
+		api.InternalError(c, fmt.Sprintf("Failed to upload app - %s", err))
 		return
 	}
 
@@ -1075,7 +1074,7 @@ func UploadApp(c *gin.Context) {
 
 // DeleteApp godoc
 // @Summary      Delete an uploaded device app
-// @Description  Delete an uploaded app file from MongoDB GridFS by its id. Only files tagged as apps can be deleted. Admins may delete any app; regular users may only delete apps they uploaded.
+// @Description  Delete an uploaded app file from the hub by its id. Only files tagged as apps can be deleted. Admins may delete any app; regular users may only delete apps they uploaded.
 // @Tags         Hub - Apps
 // @Produce      json
 // @Param        id   path      string  true  "App file id"
@@ -1095,7 +1094,7 @@ func DeleteApp(c *gin.Context) {
 
 	// Guard against deleting non-app files (e.g. signing/supervision) through this
 	// all-user endpoint.
-	file, err := db.GlobalMongoStore.GetFileByID(id)
+	file, err := db.GlobalStore.GetFileByID(id)
 	if err != nil || file.Metadata.Type != "app" {
 		api.NotFound(c, fmt.Sprintf("No app found with id `%s`", id))
 		return
@@ -1107,7 +1106,7 @@ func DeleteApp(c *gin.Context) {
 		return
 	}
 
-	if err := db.GlobalMongoStore.DeleteFileByID(id); err != nil {
+	if err := db.GlobalStore.DeleteFileByID(id); err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to delete app - %s", err))
 		return
 	}
@@ -1148,7 +1147,7 @@ func AddDevice(c *gin.Context) {
 		return
 	}
 
-	dbDevices, _ := db.GlobalMongoStore.GetDevices()
+	dbDevices, _ := db.GlobalStore.GetDevices()
 	for _, dbDevice := range dbDevices {
 		if dbDevice.UDID == device.UDID {
 			api.BadRequest(c, "Device already exists in the DB")
@@ -1156,7 +1155,7 @@ func AddDevice(c *gin.Context) {
 		}
 	}
 
-	err = db.GlobalMongoStore.AddOrUpdateDevice(&device)
+	err = db.GlobalStore.AddOrUpdateDevice(&device)
 	if err != nil {
 		api.InternalError(c, "Failed to upsert device in DB")
 		return
@@ -1193,7 +1192,7 @@ func UpdateDevice(c *gin.Context) {
 		return
 	}
 
-	dbDevices, _ := db.GlobalMongoStore.GetDevices()
+	dbDevices, _ := db.GlobalStore.GetDevices()
 	for _, dbDevice := range dbDevices {
 		if dbDevice.UDID == reqDevice.UDID {
 			// Update only the relevant data and only if something has changed
@@ -1243,7 +1242,7 @@ func UpdateDevice(c *gin.Context) {
 				return
 			}
 
-			err = db.GlobalMongoStore.AddOrUpdateDevice(&dbDevice)
+			err = db.GlobalStore.AddOrUpdateDevice(&dbDevice)
 			if err != nil {
 				api.InternalError(c, "Failed to upsert device in DB")
 				return
@@ -1270,7 +1269,7 @@ func UpdateDevice(c *gin.Context) {
 func DeleteDevice(c *gin.Context) {
 	udid := c.Param("udid")
 
-	err := db.GlobalMongoStore.DeleteDevice(udid)
+	err := db.GlobalStore.DeleteDevice(udid)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to delete device from DB - %s", err))
 		return
@@ -1296,8 +1295,8 @@ type AdminDeviceData struct {
 // @Security     BearerAuth
 // @Router       /admin/devices [get]
 func GetDevices(c *gin.Context) {
-	dbDevices, _ := db.GlobalMongoStore.GetDevices()
-	providers, _ := db.GlobalMongoStore.GetAllProviders()
+	dbDevices, _ := db.GlobalStore.GetDevices()
+	providers, _ := db.GlobalStore.GetAllProviders()
 
 	var providerNames []string = []string{}
 	for _, provider := range providers {
@@ -1625,7 +1624,7 @@ func ProviderUpdate(c *gin.Context) {
 // touchProviderLastUpdated records that a provider was just heard from.
 // A variable so tests can run the update handler without a database.
 var touchProviderLastUpdated = func(providerNickname string) error {
-	return db.GlobalMongoStore.UpdateProviderTimestamp(providerNickname)
+	return db.GlobalStore.UpdateProviderTimestamp(providerNickname)
 }
 
 // GetUsers godoc
@@ -1639,7 +1638,7 @@ var touchProviderLastUpdated = func(providerNickname string) error {
 // @Security     BearerAuth
 // @Router       /admin/users [get]
 func GetUsers(c *gin.Context) {
-	users, _ := db.GlobalMongoStore.GetUsers()
+	users, _ := db.GlobalStore.GetUsers()
 	// Clean up the passwords, not that the project is very secure but let's not send them
 	for i := range users {
 		users[i].Password = ""
@@ -1658,7 +1657,7 @@ func GetUsers(c *gin.Context) {
 // @Security     BearerAuth
 // @Router       /admin/files [get]
 func GetFiles(c *gin.Context) {
-	files, _ := db.GlobalMongoStore.GetFiles()
+	files, _ := db.GlobalStore.GetFiles()
 
 	api.OK(c, "Successfully retrieved files data", files)
 }
@@ -1675,7 +1674,7 @@ func GetFiles(c *gin.Context) {
 // @Router       /admin/global-settings [get]
 func GetGlobalStreamSettings(c *gin.Context) {
 	// Retrieve global stream settings from the database
-	streamSettings, err := db.GlobalMongoStore.GetGlobalStreamSettings()
+	streamSettings, err := db.GlobalStore.GetGlobalStreamSettings()
 	if err != nil {
 		api.InternalError(c, "Failed to retrieve global stream settings")
 		return
@@ -1706,7 +1705,7 @@ func UpdateGlobalStreamSettings(c *gin.Context) {
 		return
 	}
 
-	err := db.GlobalMongoStore.UpdateGlobalStreamSettings(settings)
+	err := db.GlobalStore.UpdateGlobalStreamSettings(settings)
 	if err != nil {
 		api.InternalError(c, "Failed to save settings")
 		return
@@ -1726,7 +1725,7 @@ func UpdateGlobalStreamSettings(c *gin.Context) {
 // @Security     BearerAuth
 // @Router       /admin/minio-config [get]
 func GetMinioConfig(c *gin.Context) {
-	minioConfig, err := db.GlobalMongoStore.GetMinioConfig()
+	minioConfig, err := db.GlobalStore.GetMinioConfig()
 	if err != nil {
 		api.InternalError(c, "Failed to retrieve MinIO configuration")
 		return
@@ -1773,7 +1772,7 @@ func UpdateMinioConfig(c *gin.Context) {
 		}
 	}
 
-	err := db.GlobalMongoStore.UpdateMinioConfig(config)
+	err := db.GlobalStore.UpdateMinioConfig(config)
 	if err != nil {
 		api.InternalError(c, "Failed to save MinIO configuration")
 		return
@@ -1784,7 +1783,7 @@ func UpdateMinioConfig(c *gin.Context) {
 
 // GetTURNConfig godoc
 // @Summary      Get TURN server configuration
-// @Description  Retrieve the TURN server configuration from MongoDB global settings
+// @Description  Retrieve the TURN server configuration from the global settings
 // @Tags         Hub - Admin - Settings
 // @Accept       json
 // @Produce      json
@@ -1793,7 +1792,7 @@ func UpdateMinioConfig(c *gin.Context) {
 // @Security     BearerAuth
 // @Router       /admin/turn-config [get]
 func GetTURNConfig(c *gin.Context) {
-	turnConfig, err := db.GlobalMongoStore.GetTURNConfig()
+	turnConfig, err := db.GlobalStore.GetTURNConfig()
 	if err != nil {
 		api.InternalError(c, "Failed to retrieve TURN configuration")
 		return
@@ -1804,7 +1803,7 @@ func GetTURNConfig(c *gin.Context) {
 
 // UpdateTURNConfig godoc
 // @Summary      Update TURN server configuration
-// @Description  Update the TURN server configuration stored in MongoDB global settings
+// @Description  Update the TURN server configuration stored in the global settings
 // @Tags         Hub - Admin - Settings
 // @Accept       json
 // @Produce      json
@@ -1852,7 +1851,7 @@ func UpdateTURNConfig(c *gin.Context) {
 		// TLS port is intentionally NOT defaulted — leaving it 0 keeps TURN over TLS disabled.
 	}
 
-	err := db.GlobalMongoStore.UpdateTURNConfig(config)
+	err := db.GlobalStore.UpdateTURNConfig(config)
 	if err != nil {
 		api.InternalError(c, "Failed to save TURN configuration")
 		return
@@ -1874,7 +1873,7 @@ func GetSystemStatus(c *gin.Context) {
 	var messages []models.SystemStatusMessage
 
 	// Check if any devices are configured
-	devices, _ := db.GlobalMongoStore.GetDevices()
+	devices, _ := db.GlobalStore.GetDevices()
 	if len(devices) == 0 {
 		messages = append(messages, models.SystemStatusMessage{
 			Type:    "no_devices",
@@ -1884,7 +1883,7 @@ func GetSystemStatus(c *gin.Context) {
 	}
 
 	// Check if any providers are configured
-	providers, _ := db.GlobalMongoStore.GetAllProviders()
+	providers, _ := db.GlobalStore.GetAllProviders()
 	if len(providers) == 0 {
 		messages = append(messages, models.SystemStatusMessage{
 			Type:    "no_providers",

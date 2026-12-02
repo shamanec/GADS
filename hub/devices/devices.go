@@ -72,18 +72,24 @@ func RefreshEphemeralDevice(hubDevice *LocalHubDevice, providerDevice *models.Pr
 	hubDevice.LastEphemeralReportTS = time.Now().UnixMilli()
 }
 
-// Get the latest devices information from MongoDB each second
+// GetLatestDBDevices keeps the in-memory device store in step with the registered
+// devices. It reloads them as soon as the store reports a change, and at least once a
+// second - the loop also expires ephemeral devices, which depends on time passing and
+// not on anything being written.
 func GetLatestDBDevices() {
 	var latestDBDevices []models.DBDevice
 
+	deviceChanges, unsubscribe := db.GlobalStore.Subscribe(db.TopicDevices, db.TopicProviders)
+	defer unsubscribe()
+
 	for {
-		latestDBDevices, _ = db.GlobalMongoStore.GetDevices()
+		latestDBDevices, _ = db.GlobalStore.GetDevices()
 
 		// Whether each provider runs Appium servers, by nickname. When the lookup
 		// fails the previous per-device values are kept rather than flipped
 		appiumByProvider := map[string]bool{}
 		providersKnown := false
-		if dbProviders, err := db.GlobalMongoStore.GetAllProviders(); err == nil {
+		if dbProviders, err := db.GlobalStore.GetAllProviders(); err == nil {
 			providersKnown = true
 			for _, dbProvider := range dbProviders {
 				appiumByProvider[dbProvider.Nickname] = dbProvider.SetupAppiumServers
@@ -159,7 +165,13 @@ func GetLatestDBDevices() {
 				})
 			}
 		}
-		time.Sleep(1 * time.Second)
+
+		select {
+		case <-deviceChanges:
+		case <-time.After(1 * time.Second):
+		case <-db.GlobalStore.Done():
+			return
+		}
 	}
 }
 

@@ -125,8 +125,6 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 	if config.GlobalHubConfig.AuthEnabled {
 		authGroup.Use(auth.AuthMiddleware())
 	}
-	// Signal providers to re-fetch their configuration after admin changes
-	authGroup.Use(providerConfigVersionMiddleware())
 	authGroup.GET("/user-info", auth.GetUserInfoHandler)
 	authGroup.GET("/appium-logs", GetAppiumLogs)
 	authGroup.GET("/automation-sessions", GetAutomationSessions)

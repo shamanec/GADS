@@ -1,209 +1,178 @@
+/*
+ * This file is part of GADS.
+ *
+ * Copyright (c) 2022-2025 Nikola Shabanov
+ *
+ * This source code is licensed under the GNU Affero General Public License v3.0.
+ * You may obtain a copy of the license at https://www.gnu.org/licenses/agpl-3.0.html
+ */
+
 package db
 
 import (
 	"GADS/common/models"
 	"fmt"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-const customActionsCollection = "custom_actions"
-const userFavoriteActionsCollection = "user_favorite_actions"
+// A user can mark at most this many custom actions as favorites
+const maxFavoriteActionsPerUser = 5
 
-func (m *MongoStore) GetCustomActions(tenant string) ([]models.CustomAction, error) {
-	coll := m.GetCollection(customActionsCollection)
-	filter := bson.M{"tenant": tenant}
-	opts := options.Find().SetSort(bson.D{{Key: "created_at", Value: 1}})
-	return GetDocuments[models.CustomAction](m.Ctx, coll, filter, opts)
+func (s *Store) GetCustomActions(tenant string) ([]models.CustomAction, error) {
+	return queryRecords[models.CustomAction](s.main,
+		`SELECT data FROM custom_actions WHERE tenant = ? ORDER BY created_at, rowid`, tenant)
 }
 
-func (m *MongoStore) GetCustomAction(id, tenant string) (models.CustomAction, error) {
-	coll := m.GetCollection(customActionsCollection)
-	objectID, err := primitive.ObjectIDFromHex(id)
-	if err != nil {
-		return models.CustomAction{}, fmt.Errorf("invalid id format: %w", err)
-	}
-
-	filter := bson.M{
-		"_id":    objectID,
-		"tenant": tenant,
-	}
-	return GetDocument[models.CustomAction](m.Ctx, coll, filter)
+// GetCustomAction returns an action of the given tenant, or ErrNotFound.
+func (s *Store) GetCustomAction(id, tenant string) (models.CustomAction, error) {
+	return queryRecord[models.CustomAction](s.main,
+		`SELECT data FROM custom_actions WHERE id = ? AND tenant = ?`, id, tenant)
 }
 
-func (m *MongoStore) CreateCustomAction(action *models.CustomAction) error {
-	coll := m.GetCollection(customActionsCollection)
+// CreateCustomAction stores a new action and sets its generated ID and timestamps on the passed value.
+func (s *Store) CreateCustomAction(action *models.CustomAction) error {
 	now := time.Now()
+	action.ID = NewID()
 	action.CreatedAt = now
 	action.UpdatedAt = now
+	return s.insertCustomAction(action)
+}
 
-	result, err := InsertDocumentWithResult(m.Ctx, coll, action)
+// ImportCustomAction stores an action keeping the ID and timestamps it already has.
+// Used when importing an existing installation, where favorites reference actions by ID.
+func (s *Store) ImportCustomAction(action *models.CustomAction) error {
+	return s.insertCustomAction(action)
+}
+
+func (s *Store) insertCustomAction(action *models.CustomAction) error {
+	encoded, err := encodeRecord(*action)
 	if err != nil {
 		return err
 	}
-
-	if oid, ok := result.InsertedID.(primitive.ObjectID); ok {
-		action.ID = oid.Hex()
-	}
-
-	return nil
+	_, err = s.main.Exec(`INSERT INTO custom_actions (id, tenant, created_at, data) VALUES (?, ?, ?, ?)`,
+		action.ID, action.Tenant, action.CreatedAt.UnixMilli(), encoded)
+	return err
 }
 
-func (m *MongoStore) UpdateCustomAction(id, tenant string, action *models.CustomAction) error {
-	coll := m.GetCollection(customActionsCollection)
-	objectID, err := primitive.ObjectIDFromHex(id)
-	if err != nil {
-		return fmt.Errorf("invalid id format: %w", err)
-	}
-
-	filter := bson.M{
-		"_id":    objectID,
-		"tenant": tenant,
-	}
-
+// UpdateCustomAction changes the name, description, type and parameters of an action.
+// It returns ErrNotFound when the tenant has no action with this ID.
+func (s *Store) UpdateCustomAction(id, tenant string, action *models.CustomAction) error {
 	action.UpdatedAt = time.Now()
-	updates := bson.M{
-		"name":        action.Name,
-		"description": action.Description,
-		"action_type": action.ActionType,
-		"parameters":  action.Parameters,
-		"updated_at":  action.UpdatedAt,
-	}
-
-	return PartialDocumentUpdate(m.Ctx, coll, filter, updates)
+	return modifyRecord(s.main,
+		`SELECT data FROM custom_actions WHERE id = ? AND tenant = ?`,
+		`UPDATE custom_actions SET data = ? WHERE id = ? AND tenant = ?`,
+		func(storedAction *models.CustomAction) {
+			storedAction.Name = action.Name
+			storedAction.Description = action.Description
+			storedAction.ActionType = action.ActionType
+			storedAction.Parameters = action.Parameters
+			storedAction.UpdatedAt = action.UpdatedAt
+		}, id, tenant)
 }
 
-func (m *MongoStore) DeleteCustomAction(id, tenant string) error {
-	coll := m.GetCollection(customActionsCollection)
-	objectID, err := primitive.ObjectIDFromHex(id)
-	if err != nil {
-		return fmt.Errorf("invalid id format: %w", err)
-	}
-
-	filter := bson.M{
-		"_id":    objectID,
-		"tenant": tenant,
-	}
-
-	if err := DeleteDocument(m.Ctx, coll, filter); err != nil {
-		return err
-	}
-
-	// Cleanup favoritos associados
-	if err := m.DeleteFavoritesByActionID(id); err != nil {
-		fmt.Printf("Warning: failed to cleanup favorites for action %s: %v\n", id, err)
-	}
-
-	return nil
-}
-
-func (m *MongoStore) GetUserFavoriteActionIDs(username, tenant string) ([]string, error) {
-	coll := m.GetCollection(userFavoriteActionsCollection)
-	filter := bson.M{
-		"username": username,
-		"tenant":   tenant,
-	}
-
-	var favorites []models.UserFavoriteAction
-	cursor, err := coll.Find(m.Ctx, filter)
-	if err != nil {
-		return nil, err
-	}
-	defer cursor.Close(m.Ctx)
-
-	if err = cursor.All(m.Ctx, &favorites); err != nil {
-		return nil, err
-	}
-
-	ids := make([]string, len(favorites))
-	for i, fav := range favorites {
-		ids[i] = fav.ActionID
-	}
-	return ids, nil
-}
-
-func (m *MongoStore) AddUserFavoriteAction(username, tenant, actionID string) error {
-	count, err := m.CountUserFavoriteActions(username, tenant)
+// DeleteCustomAction removes an action of the given tenant together with the
+// favorites that point to it.
+func (s *Store) DeleteCustomAction(id, tenant string) error {
+	transaction, err := s.main.Begin()
 	if err != nil {
 		return err
 	}
-	if count >= 5 {
-		return fmt.Errorf("user already has maximum of 5 favorite actions")
+	defer transaction.Rollback() //nolint:errcheck // a no-op after a successful commit
+
+	result, err := transaction.Exec(`DELETE FROM custom_actions WHERE id = ? AND tenant = ?`, id, tenant)
+	if err != nil {
+		return err
+	}
+	// Favorites are only cleaned up when the action really belonged to this tenant
+	if deletedCount, _ := result.RowsAffected(); deletedCount > 0 {
+		if _, err := transaction.Exec(`DELETE FROM user_favorite_actions WHERE action_id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return transaction.Commit()
+}
+
+func (s *Store) GetUserFavoriteActionIDs(username, tenant string) ([]string, error) {
+	rows, err := s.main.Query(
+		`SELECT action_id FROM user_favorite_actions WHERE username = ? AND tenant = ? ORDER BY rowid`, username, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	actionIDs := []string{}
+	for rows.Next() {
+		var actionID string
+		if err := rows.Scan(&actionID); err != nil {
+			return nil, err
+		}
+		actionIDs = append(actionIDs, actionID)
+	}
+	return actionIDs, rows.Err()
+}
+
+// GetUserFavoriteActions returns the actions a user marked as favorites.
+func (s *Store) GetUserFavoriteActions(username, tenant string) ([]models.CustomAction, error) {
+	return queryRecords[models.CustomAction](s.main, `
+		SELECT custom_actions.data
+		FROM user_favorite_actions
+		JOIN custom_actions ON custom_actions.id = user_favorite_actions.action_id
+		WHERE user_favorite_actions.username = ? AND user_favorite_actions.tenant = ? AND custom_actions.tenant = ?
+		ORDER BY custom_actions.created_at, custom_actions.rowid`, username, tenant, tenant)
+}
+
+// AddUserFavoriteAction marks an action as a favorite of the user. It returns
+// ErrAlreadyExists when the action already is one.
+func (s *Store) AddUserFavoriteAction(username, tenant, actionID string) error {
+	// Counting and inserting in one transaction keeps two concurrent requests from
+	// both passing the limit check
+	transaction, err := s.main.Begin()
+	if err != nil {
+		return err
+	}
+	defer transaction.Rollback() //nolint:errcheck // a no-op after a successful commit
+
+	var favoriteCount int
+	err = transaction.QueryRow(`SELECT COUNT(*) FROM user_favorite_actions WHERE username = ? AND tenant = ?`, username, tenant).Scan(&favoriteCount)
+	if err != nil {
+		return err
+	}
+	if favoriteCount >= maxFavoriteActionsPerUser {
+		return fmt.Errorf("user already has maximum of %d favorite actions", maxFavoriteActionsPerUser)
 	}
 
-	coll := m.GetCollection(userFavoriteActionsCollection)
-	favorite := models.UserFavoriteAction{
-		Username: username,
-		Tenant:   tenant,
-		ActionID: actionID,
+	var alreadyFavorite bool
+	err = transaction.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM user_favorite_actions WHERE username = ? AND tenant = ? AND action_id = ?)`,
+		username, tenant, actionID).Scan(&alreadyFavorite)
+	if err != nil {
+		return err
+	}
+	if alreadyFavorite {
+		return ErrAlreadyExists
 	}
 
-	_, err = InsertDocumentWithResult(m.Ctx, coll, favorite)
+	_, err = transaction.Exec(`INSERT INTO user_favorite_actions (username, tenant, action_id) VALUES (?, ?, ?)`, username, tenant, actionID)
+	if err != nil {
+		return err
+	}
+	return transaction.Commit()
+}
+
+// ImportUserFavoriteAction stores a favorite without applying the per-user limit.
+// Used when importing an existing installation.
+func (s *Store) ImportUserFavoriteAction(username, tenant, actionID string) error {
+	_, err := s.main.Exec(`INSERT OR IGNORE INTO user_favorite_actions (username, tenant, action_id) VALUES (?, ?, ?)`, username, tenant, actionID)
 	return err
 }
 
-func (m *MongoStore) RemoveUserFavoriteAction(username, tenant, actionID string) error {
-	coll := m.GetCollection(userFavoriteActionsCollection)
-	filter := bson.M{
-		"username":  username,
-		"tenant":    tenant,
-		"action_id": actionID,
-	}
-	return DeleteDocument(m.Ctx, coll, filter)
-}
-
-func (m *MongoStore) CountUserFavoriteActions(username, tenant string) (int64, error) {
-	coll := m.GetCollection(userFavoriteActionsCollection)
-	filter := bson.M{
-		"username": username,
-		"tenant":   tenant,
-	}
-	return CountDocuments(m.Ctx, coll, filter)
-}
-
-func (m *MongoStore) DeleteFavoritesByActionID(actionID string) error {
-	coll := m.GetCollection(userFavoriteActionsCollection)
-	filter := bson.M{"action_id": actionID}
-	_, err := coll.DeleteMany(m.Ctx, filter)
+func (s *Store) RemoveUserFavoriteAction(username, tenant, actionID string) error {
+	_, err := s.main.Exec(`DELETE FROM user_favorite_actions WHERE username = ? AND tenant = ? AND action_id = ?`, username, tenant, actionID)
 	return err
 }
 
-// CreateUserFavoriteActionIndexes creates database indexes for user favorite actions
-func (m *MongoStore) CreateUserFavoriteActionIndexes() error {
-	coll := m.GetCollection(userFavoriteActionsCollection)
-
-	// Unique compound index on (username, tenant, action_id)
-	// Prevents duplicate favorites for the same user
-	uniqueIndex := mongo.IndexModel{
-		Keys: bson.D{
-			{Key: "username", Value: 1},
-			{Key: "tenant", Value: 1},
-			{Key: "action_id", Value: 1},
-		},
-		Options: &options.IndexOptions{
-			Unique: &[]bool{true}[0],
-		},
-	}
-
-	// Compound index on (username, tenant) for fast user favorite queries
-	userTenantIndex := mongo.IndexModel{
-		Keys: bson.D{
-			{Key: "username", Value: 1},
-			{Key: "tenant", Value: 1},
-		},
-	}
-
-	// Index on action_id for cleanup when actions are deleted
-	actionIDIndex := mongo.IndexModel{
-		Keys: bson.D{{Key: "action_id", Value: 1}},
-	}
-
-	indexes := []mongo.IndexModel{uniqueIndex, userTenantIndex, actionIDIndex}
-
-	_, err := coll.Indexes().CreateMany(m.Ctx, indexes)
-	return err
+func (s *Store) CountUserFavoriteActions(username, tenant string) (int64, error) {
+	var favoriteCount int64
+	err := s.main.QueryRow(`SELECT COUNT(*) FROM user_favorite_actions WHERE username = ? AND tenant = ?`, username, tenant).Scan(&favoriteCount)
+	return favoriteCount, err
 }
