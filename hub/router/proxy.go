@@ -131,7 +131,8 @@ func DeviceProxyHandler(c *gin.Context) {
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "http"
 			device.Mu.RLock()
-			// Video streams travel through the provider's stream tunnel, everything else through the control one
+			// Video streams travel through the provider's stream tunnel, large transfers
+			// through the bulk tunnel, everything else through the control one
 			req.URL.Host = tunnel.HostFor(device.Device.Provider, commontunnel.ClassForPath(path))
 			device.Mu.RUnlock()
 			req.URL.Path = "/device/" + udid + path

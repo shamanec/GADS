@@ -18,6 +18,7 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -109,6 +110,12 @@ func main() {
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
 			force, _ := cmd.Flags().GetBool("force")
 
+			// The required-flag check only sees that the flag was passed, not that it has a value
+			if strings.TrimSpace(mongoAddress) == "" {
+				fmt.Fprintln(os.Stderr, "Import failed: --mongo-db must be the address of the MongoDB instance to import from, e.g. --mongo-db=localhost:27017")
+				os.Exit(1)
+			}
+
 			err := mongoimport.Run(context.Background(), mongoimport.Options{
 				MongoAddress: mongoAddress,
 				DataDir:      dataDir,
@@ -122,7 +129,10 @@ func main() {
 			}
 		},
 	}
-	migrateMongoCmd.Flags().String("mongo-db", "localhost:27017", "The address of the MongoDB instance to import from")
+	// No default on purpose: this is a one-time copy of production data, and guessing
+	// the source could import a different MongoDB that happens to answer on localhost
+	migrateMongoCmd.Flags().String("mongo-db", "", "Required. The address of the MongoDB instance to import from, e.g. localhost:27017")
+	migrateMongoCmd.MarkFlagRequired("mongo-db") //nolint:errcheck
 	migrateMongoCmd.Flags().String("data-dir", "./gads-data", "The hub data folder to import into - pass the same folder to the hub with --data-dir")
 	migrateMongoCmd.Flags().Bool("dry-run", false, "Only show what would be imported, write nothing")
 	migrateMongoCmd.Flags().Bool("force", false, "Replace the configuration and files already present in the data folder. Existing logs are kept")

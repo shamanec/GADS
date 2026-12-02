@@ -12,6 +12,7 @@ package tunnel
 import (
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,14 +25,17 @@ import (
 type Class string
 
 const (
-	// ClassControl carries device control, Appium, WebRTC signalling and ADB
+	// ClassControl carries device control, Appium and WebRTC signalling
 	ClassControl Class = "control"
 	// ClassStream carries the continuous device video streams
 	ClassStream Class = "stream"
+	// ClassBulk carries large transfers - files to and from a device and the ADB
+	// tunnel - so a transfer cannot make taps or Appium commands wait behind it
+	ClassBulk Class = "bulk"
 )
 
 // Classes lists every tunnel a provider opens to the hub.
-var Classes = []Class{ClassControl, ClassStream}
+var Classes = []Class{ClassControl, ClassStream, ClassBulk}
 
 const (
 	// EndpointPath is the hub endpoint a provider dials its tunnels to
@@ -46,14 +50,14 @@ const (
 	// connectionWriteTimeout is how long a write to the tunnel (a keep-alive ping
 	// included) may block before the tunnel is declared dead and closed
 	connectionWriteTimeout = 10 * time.Second
-	// streamWindowSize is the receive window of video streams - larger than the yamux
-	// default so a burst of frames does not stall waiting for window updates
-	streamWindowSize = 1024 * 1024
+	// largeWindowSize is the receive window of video streams and bulk transfers - larger
+	// than the yamux default so a burst of data does not stall waiting for window updates
+	largeWindowSize = 1024 * 1024
 )
 
 // IsValidClass reports whether class is one a provider is expected to open.
 func IsValidClass(class Class) bool {
-	return class == ClassControl || class == ClassStream
+	return slices.Contains(Classes, class)
 }
 
 // streamPathSuffixes are the provider endpoints that produce continuous video
@@ -64,11 +68,23 @@ var streamPathSuffixes = []string{
 	"/ios-stream-mjpeg",
 }
 
+// bulkPathSuffixes are the provider endpoints that can move a large amount of data
+var bulkPathSuffixes = []string{
+	"/files/push",
+	"/files/pull",
+	"/adb-tunnel",
+}
+
 // ClassForPath picks the tunnel a request to the given provider path travels through.
 func ClassForPath(path string) Class {
 	for _, suffix := range streamPathSuffixes {
 		if strings.HasSuffix(path, suffix) {
 			return ClassStream
+		}
+	}
+	for _, suffix := range bulkPathSuffixes {
+		if strings.HasSuffix(path, suffix) {
+			return ClassBulk
 		}
 	}
 	return ClassControl
@@ -88,8 +104,8 @@ func YamuxConfig(class Class) *yamux.Config {
 	// Exactly one of LogOutput and Logger may be set
 	config.LogOutput = nil
 	config.Logger = yamuxLogger
-	if class == ClassStream {
-		config.MaxStreamWindowSize = streamWindowSize
+	if class == ClassStream || class == ClassBulk {
+		config.MaxStreamWindowSize = largeWindowSize
 	}
 	return config
 }

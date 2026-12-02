@@ -10,6 +10,7 @@
 package router
 
 import (
+	commontunnel "GADS/common/tunnel"
 	"GADS/hub/auth"
 	"GADS/hub/devices"
 	"GADS/hub/tunnel"
@@ -54,7 +55,9 @@ func ADBTunnelHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "ADB tunnel requires an active remote control session on this device"})
 		return
 	}
-	host := providerControlHost(device)
+	// adb can push whole apps and files through this connection, so it travels through
+	// the provider's bulk tunnel and cannot slow down device control
+	host := tunnel.HostFor(device.Device.Provider, commontunnel.ClassBulk)
 	device.Mu.RUnlock()
 
 	// Connect to provider's ADB tunnel WebSocket

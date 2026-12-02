@@ -1,6 +1,6 @@
 # Hub ↔ provider communication rework — implementation plan
 
-Status: **Phases 1, 2 and 3 implemented on `feature/agnostic-provider-comms`** (Phase 1 committed as `ce417b448`, Phase 2 as `3df478881`, Phase 3 uncommitted as of 2026-12-02). **Phase 4 not started.** Written against commit `21b16f0a5` (`develop`). The `file:line` references in §3–§6 describe the code before the work started and no longer match.
+Status: **Phases 1, 2 and 3 implemented on `feature/agnostic-provider-comms`** (Phase 1 committed as `ce417b448`, Phase 2 as `3df478881`, Phase 3 as `39e241544`). **Phase 4 dropped on 2026-12-02, see §7.** Written against commit `21b16f0a5` (`develop`). The `file:line` references in §3–§6 describe the code before the work started and no longer match.
 
 See §4.7, §5.8 and §6.7 for what each phase actually shipped and where it deviates from the plan.
 
@@ -387,6 +387,7 @@ Where the code differs from §5.1–5.4:
 | Tunnel status shown from `Registry.Connected` | `models.Provider.Connected` (`json:"connected"`, not persisted) is filled in by `GetProviders`; the provider card shows it. The page loads the list once, so the status is a snapshot |
 | Local router keeps pprof | The loopback router serves only `/device/:udid/appium-plugin/*`. pprof stays on the full router, reachable through the hub at `/provider/:name/debug/pprof/` |
 | 30 s reconnect cap, reset after one minute up | As planned, plus jitter of up to half the delay |
+| Two tunnels: control and stream | Three since 2026-12-02: a `bulk` tunnel carries `/files/push`, `/files/pull` and `/adb-tunnel`, so a large transfer cannot delay device control or Appium traffic. App installs never used the tunnel: the provider downloads the app from the hub over its own HTTPS connection |
 
 Where things live:
 
@@ -599,7 +600,7 @@ Not done / not verified:
 
 ## 7. Phase 4 — JPEG over a WebRTC data channel
 
-Shape only; design properly when picked up.
+**Dropped on 2026-12-02.** The design (data channel, chunked JPEGs, canvas rendering in the UI, a fallback to the hub path) was judged too complicated for what it gives. MJPEG keeps travelling through the stream tunnel and the hub. A possible later alternative is transcoding the MJPEG into H.264 with ffmpeg and sending it over the existing WebRTC video track. The notes below are kept for reference only.
 
 - Provider: open a data channel on the existing peer connection; send each JPEG as chunks with a small header (frame id, chunk index, chunk count); watch `bufferedAmount` and skip frames when it grows; cap frame rate and quality.
 - UI: reassemble chunks, decode with `createImageBitmap`, paint to the canvas.

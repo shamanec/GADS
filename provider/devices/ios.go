@@ -603,8 +603,46 @@ func (d *IOSDevice) mountDeveloperImage() error {
 		if strings.Contains(err.Error(), "already mounted") || strings.Contains(err.Error(), "AlreadyMounted") {
 			return nil
 		}
+		// Some devices mount the image and then reject the closing HangUp command, so
+		// go-ios reports a failure for a mount that worked. Ask the device which images
+		// it has mounted before treating it as one. The device can need a few seconds
+		// before it lists the image, so the check is retried with a growing wait.
+		if strings.Contains(err.Error(), "HangUp command failed") {
+			logger.ProviderLogger.LogWarnf("ios_device_setup", "DDI mount for device `%s` ended with a rejected HangUp command, verifying the mount through the mounted images list", d.GetUDID())
+			for attempt := 1; attempt <= ddiVerifyAttempts; attempt++ {
+				time.Sleep(time.Duration(attempt*2) * time.Second)
+				verifyErr := d.verifyDDIMounted()
+				if verifyErr == nil {
+					return nil
+				}
+				logger.ProviderLogger.LogWarnf("ios_device_setup", "DDI verification attempt %d of %d failed for device `%s` - %s", attempt, ddiVerifyAttempts, d.GetUDID(), verifyErr)
+			}
+		}
 		return fmt.Errorf("failed to mount DDI: %w", err)
 	}
+	return nil
+}
+
+// ddiVerifyAttempts is how many times the mounted images list is checked after a
+// mount that ended with a rejected HangUp command
+const ddiVerifyAttempts = 3
+
+// verifyDDIMounted returns nil when the device reports at least one mounted developer image
+func (d *IOSDevice) verifyDDIMounted() error {
+	mounter, err := imagemounter.NewImageMounter(d.GoIOSDeviceEntry)
+	if err != nil {
+		return fmt.Errorf("failed to create image mounter: %w", err)
+	}
+	defer mounter.Close()
+
+	imageSignatures, err := mounter.ListImages()
+	if err != nil {
+		return fmt.Errorf("failed to list mounted images: %w", err)
+	}
+	if len(imageSignatures) == 0 {
+		return fmt.Errorf("no developer images mounted on the device")
+	}
+	logger.ProviderLogger.LogInfof("ios_device_setup", "DDI verified as mounted on device `%s`", d.GetUDID())
 	return nil
 }
 

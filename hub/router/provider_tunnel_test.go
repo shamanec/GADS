@@ -262,7 +262,7 @@ func TestTunnelCarriesDirectWebSocketDial(t *testing.T) {
 
 	// What ADBTunnelHandler does to reach the provider's ADB endpoint
 	providerDialer := ws.Dialer{NetDial: tunnel.Providers.DialContext}
-	providerConn, _, _, err := providerDialer.Dial(context.Background(), "ws://"+tunnel.HostFor("tunnel-adb", commontunnel.ClassControl)+"/device/abc/adb-tunnel")
+	providerConn, _, _, err := providerDialer.Dial(context.Background(), "ws://"+tunnel.HostFor("tunnel-adb", commontunnel.ClassBulk)+"/device/abc/adb-tunnel")
 	require.NoError(t, err)
 	defer providerConn.Close()
 	providerConn.SetDeadline(time.Now().Add(10 * time.Second))
@@ -309,6 +309,45 @@ func TestStalledVideoStreamDoesNotBlockControlTraffic(t *testing.T) {
 		resp.Body.Close()
 		assert.Equal(t, "tapped", string(body))
 		assert.Less(t, time.Since(started), 2*time.Second, "control requests must not wait behind the stalled stream")
+	}
+}
+
+func TestStalledFileTransferDoesNotBlockControlTraffic(t *testing.T) {
+	providerAPI := http.NewServeMux()
+	// A file download that produces data as fast as it is taken
+	providerAPI.HandleFunc("POST /device/{udid}/files/pull", func(w http.ResponseWriter, r *http.Request) {
+		chunk := make([]byte, 64*1024)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+		}
+	})
+	providerAPI.HandleFunc("POST /device/{udid}/tap", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "tapped")
+	})
+	startTunnelledProvider(t, "tunnel-bulk-isolation", providerAPI)
+
+	require.Equal(t, commontunnel.ClassBulk, commontunnel.ClassForPath("/device/abc/files/pull"))
+
+	// A download whose receiver stopped reading, as on a link slower than the transfer
+	transferResp, err := hubClient.Post(providerURL("tunnel-bulk-isolation", commontunnel.ClassBulk, "/device/abc/files/pull"), "application/json", nil)
+	require.NoError(t, err)
+	defer transferResp.Body.Close()
+	// Give the provider time to fill every buffer on the way to the stalled reader
+	time.Sleep(500 * time.Millisecond)
+
+	for range 20 {
+		started := time.Now()
+		resp, err := hubClient.Post(providerURL("tunnel-bulk-isolation", commontunnel.ClassControl, "/device/abc/tap"), "application/json", nil)
+		require.NoError(t, err)
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		assert.Equal(t, "tapped", string(body))
+		assert.Less(t, time.Since(started), 2*time.Second, "control requests must not wait behind the stalled transfer")
 	}
 }
 

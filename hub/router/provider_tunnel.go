@@ -31,7 +31,8 @@ var providerReachable = func(providerNickname string) bool {
 }
 
 // providerControlHost returns the URL host that reaches the device's provider through
-// its control tunnel - the address of every non-video request to a device.
+// its control tunnel - the address of every request to a device that is neither
+// video nor a large transfer (see commontunnel.ClassForPath).
 // The caller holds device.Mu.
 func providerControlHost(device *devices.LocalHubDevice) string {
 	return tunnel.HostFor(device.Device.Provider, commontunnel.ClassControl)

@@ -219,7 +219,13 @@ func TestClassForPath(t *testing.T) {
 		{path: "/update-stream-settings", want: ClassControl},
 		{path: "/tap", want: ClassControl},
 		{path: "/appium/session", want: ClassControl},
-		{path: "/adb-tunnel", want: ClassControl},
+		{path: "/adb-tunnel", want: ClassBulk},
+		{path: "/files/push", want: ClassBulk},
+		{path: "/files/pull", want: ClassBulk},
+		// Listing and deleting files are short requests
+		{path: "/files", want: ClassControl},
+		{path: "/files/delete", want: ClassControl},
+		{path: "/installStoredApp", want: ClassControl},
 	}
 	for _, test := range tests {
 		t.Run(test.path, func(t *testing.T) {

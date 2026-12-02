@@ -42,7 +42,7 @@ Generating a new secret replaces the previous one. A provider instance still run
 The provider connects to the hub - the hub never connects to the provider.
 
 - The provider host only needs **outbound** access to the hub address given with `--hub`. No inbound port has to be opened on it, so it can sit behind NAT or a firewall, on a different network than the hub.
-- The provider opens two long-lived WebSocket connections (tunnels) to the hub and the hub sends everything through them: device control, Appium traffic, video streams. If a tunnel drops the provider reconnects on its own.
+- The provider opens three long-lived WebSocket connections (tunnels) to the hub and the hub sends everything through them: one for device control and Appium traffic, one for video streams, one for large transfers (device files, the adb tunnel). They are separate so a video stream or a file transfer cannot slow down device control. If a tunnel drops the provider reconnects on its own.
 - The provider does not listen on the network at all. Its only listener is bound to `127.0.0.1` on a port picked at startup, used by the GADS Appium plugin running on the same host.
 - The provider configuration has no host address or port. The `Admin > Providers` page shows whether each provider is currently connected to the hub.
 - For a hub reachable over the internet use an `https://` hub address so the tunnels are encrypted (`wss://`). A reverse proxy in front of the hub must allow WebSocket upgrades - see [nginx.conf.example](../nginx.conf.example).
