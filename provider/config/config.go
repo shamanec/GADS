@@ -24,7 +24,7 @@ import (
 var ProviderConfig = &models.Provider{}
 
 // fileDownloadTimeout bounds the download of provider setup files (WebDriverAgent,
-// broadcast extension, supervision profile) from the hub
+// supervision profile) from the hub
 const fileDownloadTimeout = 10 * time.Minute
 
 // The latest configuration fetched from the hub. ProviderConfig is derived from it
@@ -191,16 +191,4 @@ func SetupWebDriverAgentFile() error {
 		return hubclient.Default.DownloadFileByID(ctx, ProviderConfig.WebDriverAgentIPA, ProviderConfig.ProviderFolder, "WebDriverAgent.ipa")
 	}
 	return hubclient.Default.DownloadFileByName(ctx, "WebDriverAgent.ipa", ProviderConfig.ProviderFolder)
-}
-
-func SetupBroadcastFile() error {
-	// A provider optionally references a specific uploaded broadcast extension IPA
-	// by its file id. When one is selected, download it under the fixed local
-	// name the install step expects. Nothing to do when none is selected.
-	if ProviderConfig.BroadcastIPA == "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), fileDownloadTimeout)
-	defer cancel()
-	return hubclient.Default.DownloadFileByID(ctx, ProviderConfig.BroadcastIPA, ProviderConfig.ProviderFolder, "Broadcast.ipa")
 }

@@ -30,7 +30,7 @@ The hub stores everything in the folder given with `--data-dir`:
 |---|---|
 | `gads.db` | Configuration - devices, providers, users, workspaces, settings, credentials (SQLite) |
 | `gads-logs.db` | Provider and Appium logs (SQLite). The newest 30000 entries are kept per provider, per device and per device's Appium logs |
-| `files/` | Uploaded files - WebDriverAgent and broadcast IPAs, the supervision profile, apps |
+| `files/` | Uploaded files - WebDriverAgent IPAs, the supervision profile, apps |
 
 Next to the two database files SQLite keeps `-wal` and `-shm` files while the hub is running. They belong to the databases - do not delete them.
 

@@ -299,15 +299,20 @@ This is an optional but a preferable step - it can make devices setup more auton
 
 #### Prepare Broadcast Extension for WebRTC video - optional
 
-GADS supports iOS devices WebRTC video stream using a Broadcast Extension to generate H264 frames from the device screen. This is currently not automatically done by GADS.
+GADS supports iOS devices WebRTC video stream using the Broadcast Extension of the `GADS` iOS app to generate H264 frames from the device screen. The app is not installed by GADS - it has to be on the device beforehand.
 
-- Download `gads-broadcast.ipa` from the `resources` folder in the repository
-- Sign and install the `gads-broadcast.ipa` on your iOS devices
-- On each device edit the Control Center and add the `Screen Recording` option
-- Tap & hold the `Screen Recording` button until the context menu with selection appears
-- Select `gads-broadcast-extension` from the menu and tap `Start Broadcast`
-- The broadcast should start in a few seconds
-- You can now start the provider instance
+- Install the `GADS` app from the App Store on your iOS devices
+- Open the app once on each device and allow access to Photos
+- Set the device stream type to `WebRTC - Broadcast Extension` in the Admin panel
+
+When the device is provisioned the provider starts the broadcast automatically - it launches the app, brings up the system broadcast popup, taps `Start Broadcast`, waits for the stream and closes the app. The broadcast keeps running after the app is closed. If a broadcast is already running the provider just uses it.
+
+The broadcast stops when the device is locked, rebooted or receives a phone call - re-provision the device to start it again.
+
+If the automatic start fails you can start the broadcast manually and then re-provision the device:
+
+- Open the `GADS` app, tap `Start Broadcast` and then `Start Broadcast` in the popup
+- Or open the Control Center, tap & hold the `Screen Recording` button, select `GADS` and tap `Start Broadcast`
 
 ### Android Phones
 

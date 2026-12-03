@@ -694,23 +694,6 @@ func UploadWebDriverAgentFile(c *gin.Context) {
 	uploadIPAFile(c, "wda", "WebDriverAgent IPA")
 }
 
-// UploadBroadcastFile godoc
-// @Summary      Upload a broadcast extension IPA
-// @Description  Upload a GADS broadcast extension IPA to the hub. Multiple IPAs can coexist; each is stored under a unique generated name with an optional description and the uploader recorded.
-// @Tags         Hub - Admin - Files
-// @Accept       multipart/form-data
-// @Produce      json
-// @Param        file         formData  file    true   "Broadcast extension IPA file"
-// @Param        description  formData  string  false  "Optional description to tell builds apart"
-// @Success      200          {object}  models.SuccessResponse
-// @Failure      400          {object}  models.ErrorResponse
-// @Failure      500          {object}  models.ErrorResponse
-// @Security     BearerAuth
-// @Router       /admin/files/broadcast [post]
-func UploadBroadcastFile(c *gin.Context) {
-	uploadIPAFile(c, "broadcast", "broadcast extension IPA")
-}
-
 // tailString trims s and returns at most its last n characters, prefixing an
 // ellipsis when it was truncated. Used to surface the tail of zsign's output.
 func tailString(s string, n int) string {
@@ -890,30 +873,6 @@ func signAndUploadIPAFile(c *gin.Context, fileType, noun string) {
 // @Router       /admin/files/webdriveragent/sign [post]
 func SignAndUploadWebDriverAgentFile(c *gin.Context) {
 	signAndUploadIPAFile(c, "wda", "WebDriverAgent IPA")
-}
-
-// SignAndUploadBroadcastFile godoc
-// @Summary      Sign and upload a broadcast extension IPA
-// @Description  Resign an unsigned GADS broadcast extension IPA with zsign using the provided provisioning profile and signing material (either a .p12 + password, or a certificate + private key), then store the signed result like a normal broadcast extension upload.
-// @Tags         Hub - Admin - Files
-// @Accept       multipart/form-data
-// @Produce      json
-// @Param        file          formData  file    true   "Unsigned broadcast extension IPA file"
-// @Param        profile       formData  file    true   "Provisioning profile (.mobileprovision)"
-// @Param        method        formData  string  false  "Signing method: 'p12' (default) or 'certkey'"
-// @Param        p12           formData  file    false  "Signing identity (.p12) - method p12"
-// @Param        p12_password  formData  string  false  "Password for the .p12 identity"
-// @Param        cert          formData  file    false  "Certificate (.cer/.pem) - method certkey"
-// @Param        key           formData  file    false  "Private key (.key/.pem) - method certkey"
-// @Param        key_password  formData  string  false  "Password for the private key, if encrypted"
-// @Param        description   formData  string  false  "Optional description to tell builds apart"
-// @Success      200           {object}  models.SuccessResponse
-// @Failure      400           {object}  models.ErrorResponse
-// @Failure      500           {object}  models.ErrorResponse
-// @Security     BearerAuth
-// @Router       /admin/files/broadcast/sign [post]
-func SignAndUploadBroadcastFile(c *gin.Context) {
-	signAndUploadIPAFile(c, "broadcast", "broadcast extension IPA")
 }
 
 // UploadSupervisionProfile godoc

@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -49,6 +48,7 @@ type IOSDevice struct {
 	WDAPort          string          // host port for WebDriverAgent server (device port 8100)
 	WDAStreamPort    string          // host port for WebDriverAgent MJPEG stream (device port 9100)
 	StreamPort       string          // host port for device video stream (device port 8765)
+	GadsAppPort      string          // host port for the GADS app HTTP server (device port 7777), broadcast stream type only
 	TunnelPort       string          // host port reserved for the go-ios userspace tunnel
 	WDASessionID     string          // current WebDriverAgent session ID
 	GoIOSDeviceEntry ios.DeviceEntry // go-ios library device entry for USB communication
@@ -123,46 +123,9 @@ func (d *IOSDevice) Setup() (retErr error) {
 	}
 
 	if d.DBDevice.StreamType == models.IOSWebRTCBroadcastExtensionId {
-		broadcastRunning := false
-		if conn, err := net.DialTimeout("tcp", "localhost:"+d.StreamPort, 2*time.Second); err == nil {
-			conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-			buf := make([]byte, 1)
-			if _, err := conn.Read(buf); err == nil {
-				broadcastRunning = true
-			}
-			conn.Close()
+		if err := d.setupBroadcastStream(); err != nil {
+			return resetWithError(d, "set up the iOS broadcast stream", err)
 		}
-
-		if !broadcastRunning {
-			if err := d.installApp(fmt.Sprintf("%s/Broadcast.ipa", config.ProviderConfig.ProviderFolder)); err != nil {
-				logger.ProviderLogger.LogErrorf("ios_device_setup", "Could not install broadcast extension on device `%s` - %s", d.GetUDID(), err)
-				d.Reset("Failed to install broadcast extension on device.")
-				return err
-			}
-
-			// Start the broadcast extension via WebDriverAgent
-			logger.ProviderLogger.LogInfof("ios_device_setup", "Starting broadcast extension on device `%s`", d.GetUDID())
-			if err := d.startBroadcastViaWDA(); err != nil {
-				return fmt.Errorf("failed to start broadcast: %w", err)
-			}
-			logger.ProviderLogger.LogInfof("ios_device_setup", "Broadcast extension started on device `%s`", d.GetUDID())
-			// No fixed wait here — waitForBroadcastStream below polls until
-			// the extension actually streams data.
-		} else {
-			logger.ProviderLogger.LogInfof("ios_device_setup", "Broadcast extension is already running on device `%s`", d.GetUDID())
-		}
-
-		// Verify the broadcast extension is actually streaming
-		logger.ProviderLogger.LogInfof("ios_device_setup", "Verifying broadcast extension is streaming on device `%s`", d.GetUDID())
-		if err := d.waitForBroadcastStream(); err != nil {
-			return fmt.Errorf("broadcast extension not streaming: %w", err)
-		}
-
-		// Disable memory limit for the broadcast extension
-		logger.ProviderLogger.LogInfof("ios_device_setup", "Disabling broadcast extension memory limit on device `%s`", d.GetUDID())
-		d.disableBroadcastExtensionMemoryLimit()
-
-		logger.ProviderLogger.LogInfof("ios_device_setup", "Broadcast extension setup complete on device `%s", d.GetUDID())
 	}
 
 	if err := d.applyStreamConfig(); err != nil {
@@ -187,44 +150,6 @@ func (d *IOSDevice) initGoIOSDevice() error {
 	}
 	d.GoIOSDeviceEntry = goIosDeviceEntry
 	return nil
-}
-
-// startBroadcastViaHFRunner triggers the broadcast extension start through HFRunner.
-func (d *IOSDevice) startBroadcastViaWDA() error {
-	url := fmt.Sprintf("http://localhost:%s/wda/startBroadcast", d.WDAPort)
-	body := strings.NewReader(`{"appName":"GADSBroadcast"}`)
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Post(url, "application/json", body)
-	if err != nil {
-		return fmt.Errorf("POST %s failed: %w", url, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("POST %s returned %d: %s", url, resp.StatusCode, string(respBody))
-	}
-	return nil
-}
-
-// waitForBroadcastStream polls the broadcast extension TCP port until data
-// arrives, confirming it's actually streaming. Receiving a byte (not just a
-// successful connect) is the signal because the port forward accepts
-// connections even when nothing listens on the device. The window also
-// covers the extension's own startup, since the caller no longer sleeps
-// before invoking this.
-func (d *IOSDevice) waitForBroadcastStream() error {
-	return waitFor(d.Context, 15*time.Second, time.Second, "broadcast stream data", func() bool {
-		conn, err := net.DialTimeout("tcp", "localhost:"+d.StreamPort, 2*time.Second)
-		if err != nil {
-			return false
-		}
-		defer conn.Close()
-		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-		buf := make([]byte, 1)
-		_, err = conn.Read(buf)
-		return err == nil
-	})
 }
 
 func (d *IOSDevice) checkDeveloperMode() error {
@@ -298,24 +223,10 @@ func (d *IOSDevice) setupTunnelIfNeeded() error {
 	return nil
 }
 
-func (d *IOSDevice) disableBroadcastExtensionMemoryLimit() {
-	if d.DBDevice.StreamType != models.IOSWebRTCBroadcastExtensionId {
-		return
-	}
-	pid, err := d.getProcessPid("gads-broadcast-extension")
-	if err != nil {
-		logger.ProviderLogger.LogErrorf("ios_device_setup", "Failed to get pid for GADS broadcast extension process on device `%s` - %s", d.GetUDID(), err)
-		return
-	}
-	if err := d.disableProcessMemoryLimit(pid); err != nil {
-		logger.ProviderLogger.LogErrorf("ios_device_setup", "Failed to disable memory limit for GADS broadcast extension process on device `%s` - %s", d.GetUDID(), err)
-	}
-}
-
 func (d *IOSDevice) allocateAndForwardPorts() error {
 	// Free ports still held from a previous run: Reset is a no-op once the device is already
 	// in `init` (e.g. reset concurrently mid-setup), so ports allocated later in that run stay held
-	providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.WDAStreamPort)
+	providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.WDAStreamPort, &d.GadsAppPort)
 
 	wdaPort, err := providerutil.GetFreePort()
 	if err != nil {
@@ -336,8 +247,18 @@ func (d *IOSDevice) allocateAndForwardPorts() error {
 	d.WDAStreamPort = wdaStreamPort
 
 	go d.goIosForward(d.WDAPort, "8100")
-	go d.goIosForward(d.StreamPort, "8765")
+	go d.goIosForward(d.StreamPort, gadsIOSBroadcastStreamDevicePort)
 	go d.goIosForward(d.WDAStreamPort, "9100")
+
+	// The GADS app server is only needed to start the broadcast
+	if d.DBDevice.StreamType == models.IOSWebRTCBroadcastExtensionId {
+		gadsAppPort, err := providerutil.GetFreePort()
+		if err != nil {
+			return fmt.Errorf("could not allocate free GADS app port - %w", err)
+		}
+		d.GadsAppPort = gadsAppPort
+		go d.goIosForward(d.GadsAppPort, gadsIOSAppDevicePort)
+	}
 	return nil
 }
 
@@ -397,7 +318,7 @@ func (d *IOSDevice) Reset(reason string) {
 		if d.GoIOSTunnel.Address != "" {
 			d.GoIOSTunnel.Close()
 		}
-		inUse := providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.WDAStreamPort, &d.TunnelPort)
+		inUse := providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.WDAStreamPort, &d.GadsAppPort, &d.TunnelPort)
 		logger.ProviderLogger.LogInfof("provider", "Released host ports for device `%v`, %d ports still allocated on the provider", d.GetUDID(), inUse)
 	}
 }
@@ -716,6 +637,12 @@ func (d *IOSDevice) getUserApps() ([]installationproxy.AppInfo, error) {
 	return svc.BrowseUserApps()
 }
 
+// isGadsManagedIOSApp reports whether the app is one GADS itself depends on
+// (WebDriverAgent, the GADS app), which users should not uninstall or kill.
+func isGadsManagedIOSApp(app installationproxy.AppInfo) bool {
+	return strings.Contains(app.CFBundleExecutable(), "WebDriverAgentRunner") || app.CFBundleIdentifier() == gadsIOSAppBundleID
+}
+
 // GetInstalledApps returns detailed info about installed apps.
 func (d *IOSDevice) GetInstalledApps() ([]models.DeviceApp, error) {
 	var installedApps = make([]models.DeviceApp, 0)
@@ -742,7 +669,7 @@ func (d *IOSDevice) GetInstalledApps() ([]models.DeviceApp, error) {
 	}
 
 	for _, userApp := range userApps {
-		if !strings.Contains(userApp.CFBundleExecutable(), "WebDriverAgentRunner") && !strings.Contains(userApp.CFBundleExecutable(), "h264-broadcast-extension") {
+		if !isGadsManagedIOSApp(userApp) {
 			installedApps = append(installedApps, models.DeviceApp{AppName: userApp.CFBundleExecutable(), BundleIdentifier: userApp.CFBundleIdentifier(), CanUninstall: true})
 		}
 	}
@@ -992,7 +919,7 @@ func (d *IOSDevice) GetRunningApps() ([]models.RunningApp, error) {
 		appsAllowList[bundleId] = true
 	}
 	for _, userApp := range userApps {
-		if !strings.Contains(userApp.CFBundleExecutable(), "WebDriverAgentRunner") && !strings.Contains(userApp.CFBundleExecutable(), "h264-broadcast-extension") {
+		if !isGadsManagedIOSApp(userApp) {
 			appsAllowList[userApp.CFBundleIdentifier()] = true
 		}
 	}
