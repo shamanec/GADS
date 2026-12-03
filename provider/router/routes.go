@@ -686,8 +686,10 @@ func PushFileToSharedStorage(c *gin.Context) {
 		return
 	}
 
+	// iOS has no browsable storage - files go through the GADS iOS app, which
+	// decides between Photos and the Files app
 	if platDev.GetOS() == "ios" {
-		api.BadRequest(c, "Functionality not supported for iOS devices")
+		pushFileToIOSDevice(c, platDev)
 		return
 	}
 

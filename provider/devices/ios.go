@@ -48,7 +48,8 @@ type IOSDevice struct {
 	WDAPort          string          // host port for WebDriverAgent server (device port 8100)
 	WDAStreamPort    string          // host port for WebDriverAgent MJPEG stream (device port 9100)
 	StreamPort       string          // host port for device video stream (device port 8765)
-	GadsAppPort      string          // host port for the GADS app HTTP server (device port 7777), broadcast stream type only
+	GadsAppPort      string          // host port for the GADS app HTTP server (device port 7777)
+	gadsAppMutex     sync.Mutex      // serializes file uploads through the GADS app, each one opens and closes the app
 	TunnelPort       string          // host port reserved for the go-ios userspace tunnel
 	WDASessionID     string          // current WebDriverAgent session ID
 	GoIOSDeviceEntry ios.DeviceEntry // go-ios library device entry for USB communication
@@ -250,15 +251,13 @@ func (d *IOSDevice) allocateAndForwardPorts() error {
 	go d.goIosForward(d.StreamPort, gadsIOSBroadcastStreamDevicePort)
 	go d.goIosForward(d.WDAStreamPort, "9100")
 
-	// The GADS app server is only needed to start the broadcast
-	if d.DBDevice.StreamType == models.IOSWebRTCBroadcastExtensionId {
-		gadsAppPort, err := providerutil.GetFreePort()
-		if err != nil {
-			return fmt.Errorf("could not allocate free GADS app port - %w", err)
-		}
-		d.GadsAppPort = gadsAppPort
-		go d.goIosForward(d.GadsAppPort, gadsIOSAppDevicePort)
+	// The GADS app server is used to start the broadcast and to upload files
+	gadsAppPort, err := providerutil.GetFreePort()
+	if err != nil {
+		return fmt.Errorf("could not allocate free GADS app port - %w", err)
 	}
+	d.GadsAppPort = gadsAppPort
+	go d.goIosForward(d.GadsAppPort, gadsIOSAppDevicePort)
 	return nil
 }
 
@@ -747,6 +746,25 @@ func (d *IOSDevice) launchApp(bundleID string, killExisting bool) error {
 	if err != nil {
 		d.Reset("Failed to launch app with bundleID due to process control error.")
 		return fmt.Errorf("failed to launch app with bundleID `%s` - %s", bundleID, err)
+	}
+	return nil
+}
+
+// startAppProcess launches an app like launchApp but leaves the device alone when
+// the launch fails, for callers where a failed launch should not re-provision it.
+func (d *IOSDevice) startAppProcess(bundleID string, killExisting bool) error {
+	pControl, err := instruments.NewProcessControl(d.GoIOSDeviceEntry)
+	if err != nil {
+		return fmt.Errorf("failed to initiate process control - %w", err)
+	}
+	defer pControl.Close()
+
+	launchOptions := map[string]any{}
+	if killExisting {
+		launchOptions["KillExisting"] = 1
+	}
+	if _, err := pControl.LaunchAppWithArgs(bundleID, nil, nil, launchOptions); err != nil {
+		return fmt.Errorf("failed to launch app with bundleID `%s` - %w", bundleID, err)
 	}
 	return nil
 }

@@ -314,6 +314,27 @@ If the automatic start fails you can start the broadcast manually and then re-pr
 - Open the `GADS` app, tap `Start Broadcast` and then `Start Broadcast` in the popup
 - Or open the Control Center, tap & hold the `Screen Recording` button, select `GADS` and tap `Start Broadcast`
 
+#### Uploading files to iOS devices - optional
+
+Files can be uploaded to iOS devices from the `Files` tab of the device remote control. This also goes through the `GADS` iOS app, so the same preparation applies:
+
+- Install the `GADS` app from the App Store on your iOS devices
+- Open the app once on each device and allow access to Photos
+
+How an upload works:
+
+- One file is uploaded at a time
+- The file is transferred to the provider host, the provider opens the `GADS` app on the device, sends the file to it and closes the app again
+- The file is removed from the provider host as soon as the upload finishes or fails
+- Photos and videos (`jpg`, `jpeg`, `png`, `gif`, `heic`, `heif`, `mp4`, `m4v`, `mov`) are saved to the Photos library, everything else to the Files app under `On My iPhone > GADS`
+- Photos only takes media the device can decode - a photo or video it rejects (for example a video above the resolution the device can play) is saved to the Files app instead, and the UI says why
+
+Limitations:
+
+- It is upload only - files on the device cannot be listed, downloaded or deleted
+- The device has to be unlocked, and whatever app is on screen is sent to the background while the `GADS` app is open
+- Files up to 4 GB are accepted by the app
+
 ### Android Phones
 
 #### USB Debugging

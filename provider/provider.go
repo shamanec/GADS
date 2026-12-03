@@ -170,6 +170,14 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 		}
 	}
 
+	if config.ProviderConfig.ProvideIOS {
+		// Files uploaded to iOS devices pass through this folder - clear what a
+		// previous run may have left behind so they never pile up
+		if err = devices.PrepareIOSUploadsDir(); err != nil {
+			log.Fatalf("Failed to prepare the iOS uploads folder - %s", err)
+		}
+	}
+
 	err = extractProviderResourceFiles(config.ProviderConfig.ProviderFolder, resourceFiles)
 	if err != nil {
 		log.Fatalf("Failed to extract embedded resource files - %s", err)

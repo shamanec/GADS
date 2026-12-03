@@ -42,6 +42,11 @@ const (
 // first tap did not start the broadcast.
 var broadcastStartButtonOffsetsPoints = []float64{74, 62, 86}
 
+// Once the broadcast runs the sheet is hidden by tapping outside of it. The sheet
+// is centered and about 200pt tall, so a point at 90% of the screen height is in
+// the empty area below it on every screen size, and above the home indicator.
+const broadcastSheetDismissTapHeightRatio = 0.9
+
 const (
 	// How long the app server gets to come up after the app is launched
 	gadsIOSAppStartTimeout = 10 * time.Second
@@ -140,6 +145,12 @@ func (d *IOSDevice) startBroadcast() error {
 			return err == nil && state.Broadcasting
 		})
 		if lastErr == nil {
+			// The sheet stays on screen after the broadcast starts - tap the empty
+			// area below it to hide it. Not fatal, closing the app follows anyway.
+			dismissTapY := screenHeight * broadcastSheetDismissTapHeightRatio
+			if err := d.tapScreen(tapX, dismissTapY); err != nil {
+				logger.ProviderLogger.LogWarnf("ios_device_setup", "Could not tap to hide the broadcast sheet on device `%s` - %s", d.GetUDID(), err)
+			}
 			return nil
 		}
 		if d.Context.Err() != nil {
@@ -156,6 +167,11 @@ func (d *IOSDevice) launchGadsIOSApp() error {
 	if err := d.launchApp(gadsIOSAppBundleID, true); err != nil {
 		return err
 	}
+	return d.waitForGadsIOSAppServer()
+}
+
+// waitForGadsIOSAppServer waits for the app's HTTP server to answer after a launch.
+func (d *IOSDevice) waitForGadsIOSAppServer() error {
 	return waitFor(d.Context, gadsIOSAppStartTimeout, 500*time.Millisecond, "GADS app server", func() bool {
 		_, err := d.gadsIOSAppBroadcastState("health")
 		return err == nil
