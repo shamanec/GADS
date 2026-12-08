@@ -60,9 +60,21 @@ type DBDevice struct {
 	AudioStreamEnabled bool `json:"audio_stream_enabled" bson:"audio_stream_enabled"`
 	// Audio input source. Android: "internal" (AudioPlaybackCapture, API 29+, default) or "microphone" (TRRS).
 	AudioInputType string `json:"audio_input_type" bson:"audio_input_type"`
+	// How remote control actions (tap, swipe, typing, buttons) reach an iOS device:
+	// "wda" (WebDriverAgent, default when empty) or "hid" (CoreDevice HID, iOS 18+).
+	InteractionMethod string `json:"interaction_method" bson:"interaction_method"`
 	// AudioPort is the provider-only host port forwarded to the device audio stream. Runtime state, not persisted.
 	AudioPort string `json:"-" bson:"-"`
 }
+
+// Remote control interaction methods for iOS devices
+const (
+	// InteractionMethodWDA sends remote control actions through WebDriverAgent
+	InteractionMethodWDA = "wda"
+	// InteractionMethodHID sends remote control actions through the CoreDevice HID services.
+	// WebDriverAgent still runs on the device because Appium needs it.
+	InteractionMethodHID = "hid"
+)
 
 // AndroidDisplay represents a physical display on an Android device (e.g. foldable inner/outer screen).
 type AndroidDisplay struct {
@@ -363,6 +375,17 @@ func ValidateDevice(device *DBDevice) error {
 		if !rokuUDIDPattern.MatchString(device.UDID) {
 			return fmt.Errorf("roku devices require the UDID to be the TV IP address (e.g. 10.30.50.112)")
 		}
+	}
+
+	// The interaction method is an iOS setting - empty means WebDriverAgent
+	switch device.InteractionMethod {
+	case "", InteractionMethodWDA:
+	case InteractionMethodHID:
+		if strings.ToLower(strings.TrimSpace(device.OS)) != "ios" {
+			return fmt.Errorf("the 'hid' interaction method is only supported for iOS devices")
+		}
+	default:
+		return fmt.Errorf("unknown interaction method '%s', supported values are 'wda' and 'hid'", device.InteractionMethod)
 	}
 
 	return nil

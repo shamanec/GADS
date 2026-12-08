@@ -228,6 +228,14 @@ func (d *IOSDevice) presentBroadcastSheet() error {
 // tapScreen taps the screen at the given point coordinates. Everything that needs
 // a raw tap during setup goes through here so the input method can be swapped.
 func (d *IOSDevice) tapScreen(x float64, y float64) error {
+	if d.UsesHIDControl() {
+		normalizedX, normalizedY, err := d.NormalizeHIDCoordinates(x, y)
+		if err != nil {
+			return err
+		}
+		return d.HIDController().Tap(normalizedX, normalizedY)
+	}
+
 	url := fmt.Sprintf("http://localhost:%s/wda/tap", d.WDAPort)
 	body := strings.NewReader(fmt.Sprintf(`{"x":%v,"y":%v}`, x, y))
 	client := &http.Client{Timeout: 20 * time.Second}

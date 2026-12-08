@@ -55,6 +55,10 @@ type IOSDevice struct {
 	GoIOSDeviceEntry ios.DeviceEntry // go-ios library device entry for USB communication
 	GoIOSTunnel      tunnel.Tunnel   // userspace tunnel for iOS 17.4+
 	WdaReadyChan     chan bool       // signals WebDriverAgent is up after start
+
+	controllersMutex     sync.Mutex               // guards the lazy creation of the controllers below
+	hidController        *IOSHIDController        // CoreDevice HID remote control, created on first use
+	pasteboardController *IOSPasteboardController // CoreDevice pasteboard access, created on first use
 }
 
 // Port accessors for router access via type assertion.
@@ -111,6 +115,8 @@ func (d *IOSDevice) Setup() (retErr error) {
 	if err := d.setupTunnelIfNeeded(); err != nil {
 		return err // already reset inside
 	}
+
+	d.logInteractionMethod()
 
 	if err := d.allocateAndForwardPorts(); err != nil {
 		return resetWithError(d, "allocate or forward ports", err)
@@ -314,6 +320,8 @@ func (d *IOSDevice) setupAppiumIfNeeded() error {
 // Reset overrides RuntimeState.Reset to close iOS tunnels and free iOS-specific ports.
 func (d *IOSDevice) Reset(reason string) {
 	if d.ResetBase(reason) {
+		// The controllers hold connections that go through the tunnel closed below
+		d.closeControllers()
 		if d.GoIOSTunnel.Address != "" {
 			d.GoIOSTunnel.Close()
 		}

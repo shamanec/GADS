@@ -246,6 +246,9 @@ type DeviceInfoResponse struct {
 	CurrentRotation      string              `json:"current_rotation"`
 	SupportedStreamTypes []models.StreamType `json:"supported_stream_types"`
 	InstalledApps        []string            `json:"installed_apps"`
+	// UsesHIDControl is true when the remote control actions of an iOS device actually
+	// go through CoreDevice HID - the configured interaction method is only a request
+	UsesHIDControl bool `json:"uses_hid_control"`
 }
 
 func DeviceInfo(c *gin.Context) {
@@ -294,6 +297,8 @@ func DeviceInfo(c *gin.Context) {
 			}
 		}
 	case "ios":
+		_, resp.UsesHIDControl = hidControlDevice(platDev)
+
 		wdaResp, err := wdaRequest(platDev, http.MethodGet, "orientation", nil)
 		if err != nil {
 			resp.CurrentRotation = "portrait"

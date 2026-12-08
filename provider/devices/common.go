@@ -106,6 +106,11 @@ func syncDevicesFromHub() {
 		if dbDevice.WorkspaceID != updatedDevice.WorkspaceID {
 			dbDevice.WorkspaceID = updatedDevice.WorkspaceID
 		}
+		// The interaction method is read on every remote control action, so a change
+		// applies right away without reprovisioning the device
+		if dbDevice.InteractionMethod != updatedDevice.InteractionMethod {
+			dbDevice.InteractionMethod = updatedDevice.InteractionMethod
+		}
 		if applySetupTimeConfig(dbDevice, updatedDevice) {
 			devicesToReset = append(devicesToReset, udid)
 		}

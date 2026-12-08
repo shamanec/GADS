@@ -86,6 +86,11 @@ func wdaRequest(dev devices.PlatformDevice, method, endpoint string, requestBody
 }
 
 func deviceLock(dev devices.PlatformDevice, lock string) (*http.Response, error) {
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		// Lock and unlock are both a single press of the power button, which toggles the
+		// screen between asleep and the lock screen
+		return hidActionResponse(iosDev.HIDController().PressButton("lock"))
+	}
 	if dev.GetOS() == "ios" {
 		return wdaRequest(dev, http.MethodPost, "wda/"+lock, nil)
 	} else {
@@ -94,6 +99,9 @@ func deviceLock(dev devices.PlatformDevice, lock string) (*http.Response, error)
 }
 
 func deviceTap(dev devices.PlatformDevice, x float64, y float64) (*http.Response, error) {
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		return hidTap(iosDev, x, y)
+	}
 	requestBody := struct {
 		X float64 `json:"x"`
 		Y float64 `json:"y"`
@@ -114,6 +122,9 @@ func deviceTap(dev devices.PlatformDevice, x float64, y float64) (*http.Response
 }
 
 func deviceTouchAndHold(dev devices.PlatformDevice, x float64, y float64, duration float64) (*http.Response, error) {
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		return hidTouchAndHold(iosDev, x, y, duration)
+	}
 	if dev.GetOS() == "ios" {
 		duration = float64(duration) / 1000
 	}
@@ -198,6 +209,11 @@ const (
 // deviceSwipe swipes from one point to another.
 // delaySeconds applies to iOS and durationMilliseconds to Android - a value of zero or less selects the default.
 func deviceSwipe(dev devices.PlatformDevice, x, y, endX, endY, delaySeconds, durationMilliseconds float64) (*http.Response, error) {
+	// Checked before the defaults below are applied: a HID swipe is a real finger drag
+	// with its own, much shorter, default duration and no resting delay
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		return hidSwipe(iosDev, x, y, endX, endY, durationMilliseconds)
+	}
 	if delaySeconds <= 0 {
 		delaySeconds = defaultSwipeDelaySeconds
 	}
@@ -247,6 +263,9 @@ func deviceSwipe(dev devices.PlatformDevice, x, y, endX, endY, delaySeconds, dur
 }
 
 func devicePinch(dev devices.PlatformDevice, x, y, scale float64) (*http.Response, error) {
+	if _, usesHID := hidControlDevice(dev); usesHID {
+		return nil, fmt.Errorf("pinch is not supported for iOS devices using the HID interaction method")
+	}
 	if dev.GetOS() == "ios" {
 		requestBody := struct {
 			CenterX    float64 `json:"centerX"`
@@ -293,6 +312,9 @@ func devicePinch(dev devices.PlatformDevice, x, y, scale float64) (*http.Respons
 }
 
 func deviceDoubleTap(dev devices.PlatformDevice, x, y float64) (*http.Response, error) {
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		return hidDoubleTap(iosDev, x, y)
+	}
 	requestBody := struct {
 		X float64 `json:"x"`
 		Y float64 `json:"y"`
@@ -313,6 +335,9 @@ func deviceDoubleTap(dev devices.PlatformDevice, x, y float64) (*http.Response, 
 }
 
 func deviceHome(dev devices.PlatformDevice) (*http.Response, error) {
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		return hidActionResponse(iosDev.HIDController().PressButton("home"))
+	}
 	if dev.GetOS() == "ios" {
 		return wdaRequest(dev, http.MethodPost, "wda/homescreen", nil)
 	} else {
@@ -321,6 +346,9 @@ func deviceHome(dev devices.PlatformDevice) (*http.Response, error) {
 }
 
 func iOSAppSwitcher(dev devices.PlatformDevice) (*http.Response, error) {
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		return hidActionResponse(iosDev.HIDController().AppSwitcher())
+	}
 	if dev.GetOS() == "ios" {
 		w, _ := strconv.ParseFloat(dev.GetDBDevice().ScreenWidth, 64)
 		h, _ := strconv.ParseFloat(dev.GetDBDevice().ScreenHeight, 64)
@@ -363,6 +391,9 @@ func activateApp(dev devices.PlatformDevice, appIdentifier string) (*http.Respon
 }
 
 func deviceGetClipboard(dev devices.PlatformDevice) (*http.Response, error) {
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		return hidGetClipboard(iosDev)
+	}
 	if dev.GetOS() == "ios" {
 		requestBody := struct {
 			ContentType string `json:"contentType"`
@@ -397,6 +428,9 @@ func deviceGetClipboard(dev devices.PlatformDevice) (*http.Response, error) {
 }
 
 func executeTypeText(dev devices.PlatformDevice, text string) (*http.Response, error) {
+	if iosDev, usesHID := hidControlDevice(dev); usesHID {
+		return hidActionResponse(iosDev.HIDController().Type(text))
+	}
 	typeTextPayload := models.AppiumTypeText{
 		Text: text,
 	}

@@ -314,6 +314,27 @@ If the automatic start fails you can start the broadcast manually and then re-pr
 - Open the `GADS` app, tap `Start Broadcast` and then `Start Broadcast` in the popup
 - Or open the Control Center, tap & hold the `Screen Recording` button, select `GADS` and tap `Start Broadcast`
 
+#### Remote control over HID - optional
+
+By default the remote control actions of iOS devices go through WebDriverAgent. On iOS 18 and newer they can go through the CoreDevice HID services of the device instead, which inject real touch, keyboard and hardware button input.
+
+- Set `Remote control method` to `HID (iOS 18+)` for the device in the Admin panel - the change applies right away, no re-provisioning is needed
+- WebDriverAgent is still installed and started on the device because Appium needs it, HID only replaces the remote control actions
+- A device below iOS 18 that is configured for HID keeps using WebDriverAgent, the provider logs a warning about it during device setup
+
+What goes through HID:
+
+- Tap, double tap, touch & hold and swipe
+- Typing - printable US-ASCII text is typed key by key, anything else (or text longer than 48 characters) is put on the device clipboard and pasted, which replaces the clipboard content
+- Home, lock/unlock and the app switcher
+- Reading the device clipboard, without bringing any app to the foreground
+
+Limitations:
+
+- Lock and unlock are both a single press of the power button, so each of them toggles the screen
+- Pinch is not supported
+- Changing the device orientation from the remote control is not available
+
 #### Uploading files to iOS devices - optional
 
 Files can be uploaded to iOS devices from the `Files` tab of the device remote control. This also goes through the `GADS` iOS app, so the same preparation applies:

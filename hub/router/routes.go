@@ -1190,6 +1190,10 @@ func UpdateDevice(c *gin.Context) {
 				dbDevice.AudioInputType = reqDevice.AudioInputType
 			}
 
+			if reqDevice.InteractionMethod != dbDevice.InteractionMethod {
+				dbDevice.InteractionMethod = reqDevice.InteractionMethod
+			}
+
 			if reqDevice.WorkspaceID != "" && reqDevice.WorkspaceID != dbDevice.WorkspaceID {
 				dbDevice.WorkspaceID = reqDevice.WorkspaceID
 			}
