@@ -344,6 +344,31 @@ func ValidateDeviceUsageForOS(os, usage string) error {
 	return nil
 }
 
+// discoveredDeviceUDIDPattern limits the UDIDs a provider can register devices with
+// to the characters adb serials and iOS UDIDs are made of.
+var discoveredDeviceUDIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+// ValidateDiscoveredDevice checks a device reported by a provider for registration.
+// Only USB Android and iOS devices are discovered - network devices (TVs) are
+// added by an admin because the provider has to initiate the connection to them.
+func ValidateDiscoveredDevice(discoveredDevice *DiscoveredDevice) error {
+	if !discoveredDeviceUDIDPattern.MatchString(discoveredDevice.UDID) {
+		return fmt.Errorf("invalid device UDID `%s`", discoveredDevice.UDID)
+	}
+	if discoveredDevice.OS != "android" && discoveredDevice.OS != "ios" {
+		return fmt.Errorf("devices with OS `%s` cannot be registered by a provider", discoveredDevice.OS)
+	}
+	return nil
+}
+
+// IsUSBDeviceOS reports whether devices of the given OS are connected to their
+// provider host over USB, and are therefore discovered and hosted by whichever
+// provider reports them.
+func IsUSBDeviceOS(os string) bool {
+	normalizedOS := strings.ToLower(strings.TrimSpace(os))
+	return normalizedOS == "android" || normalizedOS == "ios"
+}
+
 // androidTvUDIDPattern matches an explicit IP:PORT address (e.g. 10.30.50.107:5555).
 var androidTvUDIDPattern = regexp.MustCompile(`^([0-9]{1,3}\.){3}[0-9]{1,3}:\d+$`)
 

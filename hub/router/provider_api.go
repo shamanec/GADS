@@ -17,6 +17,7 @@ import (
 	"GADS/hub/devices"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -188,11 +189,139 @@ func ProviderUpdateDeviceScreenSize(c *gin.Context) {
 		return
 	}
 
-	if err := db.GlobalStore.UpdateDeviceScreenSize(udid, screenSize.ScreenWidth, screenSize.ScreenHeight); err != nil {
+	screenFacts := models.ProviderDeviceFacts{ScreenWidth: screenSize.ScreenWidth, ScreenHeight: screenSize.ScreenHeight}
+	if err := db.GlobalStore.UpdateDeviceFacts(udid, screenFacts); err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to update device screen size - %s", err))
 		return
 	}
 	api.OKMessage(c, "Device screen size updated")
+}
+
+// ProviderUpdateDeviceFacts stores the properties a provider read from a device it
+// hosts - OS version and screen dimensions.
+func ProviderUpdateDeviceFacts(c *gin.Context) {
+	nickname := auth.AuthenticatedProviderNickname(c)
+	udid := c.Param("udid")
+
+	var facts models.ProviderDeviceFacts
+	if err := c.ShouldBindJSON(&facts); err != nil {
+		api.BadRequest(c, "Invalid payload")
+		return
+	}
+
+	if !providerOwnsDevice(nickname, udid) {
+		api.Forbidden(c, fmt.Sprintf("Device `%s` is not registered to this provider", udid))
+		return
+	}
+
+	if err := db.GlobalStore.UpdateDeviceFacts(udid, facts); err != nil {
+		api.InternalError(c, fmt.Sprintf("Failed to update device facts - %s", err))
+		return
+	}
+	api.OKMessage(c, "Device facts updated")
+}
+
+// maxDiscoveredDevicesPerUpdate bounds how many devices a single provider update can
+// register. Far above what one host has connected, it only keeps a misbehaving
+// provider from flooding the device table.
+const maxDiscoveredDevicesPerUpdate = 100
+
+// discoveredDeviceUsage is the usage a device is registered with. It is not
+// provisioned until an admin configured and enabled it.
+const discoveredDeviceUsage = "disabled"
+
+// registerDiscoveredDevices makes the provider that reported the devices their host.
+// A device the hub does not know is registered disabled with default configuration.
+// A device registered to another provider (or to none) moves to the reporting one -
+// it was plugged into that provider's host. Both end up in the reporting provider's
+// configuration, which it fetches again because the store change bumps the config version.
+//
+// Failures are logged and skipped - the provider reports the device again a second later.
+func registerDiscoveredDevices(store *db.Store, providerNickname string, discoveredDevices []models.DiscoveredDevice) {
+	if len(discoveredDevices) > maxDiscoveredDevicesPerUpdate {
+		slog.Warn(fmt.Sprintf("Provider `%s` reported %d discovered devices, only the first %d are handled", providerNickname, len(discoveredDevices), maxDiscoveredDevicesPerUpdate))
+		discoveredDevices = discoveredDevices[:maxDiscoveredDevicesPerUpdate]
+	}
+
+	defaultWorkspace, err := store.GetDefaultWorkspace()
+	if err != nil {
+		slog.Warn(fmt.Sprintf("Could not register devices discovered by provider `%s`, failed to get the default workspace - %s", providerNickname, err))
+		return
+	}
+
+	for discoveredIndex := range discoveredDevices {
+		discoveredDevice := &discoveredDevices[discoveredIndex]
+		if err := models.ValidateDiscoveredDevice(discoveredDevice); err != nil {
+			slog.Warn(fmt.Sprintf("Ignoring device discovered by provider `%s` - %s", providerNickname, err))
+			continue
+		}
+
+		deviceName := discoveredDevice.Name
+		if deviceName == "" {
+			deviceName = discoveredDevice.UDID
+		}
+		registered, err := store.RegisterDeviceIfAbsent(&models.DBDevice{
+			UDID:        discoveredDevice.UDID,
+			OS:          discoveredDevice.OS,
+			Name:        deviceName,
+			OSVersion:   discoveredDevice.OSVersion,
+			Provider:    providerNickname,
+			Usage:       discoveredDeviceUsage,
+			DeviceType:  "real",
+			StreamType:  models.MJPEGStreamTypeId,
+			WorkspaceID: defaultWorkspace.ID,
+		})
+		if err != nil {
+			slog.Warn(fmt.Sprintf("Failed to register device `%s` discovered by provider `%s` - %s", discoveredDevice.UDID, providerNickname, err))
+			continue
+		}
+		if registered {
+			slog.Info(fmt.Sprintf("Registered device `%s` discovered by provider `%s`", discoveredDevice.UDID, providerNickname))
+			continue
+		}
+
+		// Already registered - make the reporting provider its host if it is not
+		registeredDevice, err := store.GetDevice(discoveredDevice.UDID)
+		if err != nil {
+			slog.Warn(fmt.Sprintf("Failed to get device `%s` discovered by provider `%s` - %s", discoveredDevice.UDID, providerNickname, err))
+			continue
+		}
+		if registeredDevice.Provider == providerNickname {
+			// The provider has not fetched the configuration that includes the device yet
+			continue
+		}
+		if !models.IsUSBDeviceOS(registeredDevice.OS) {
+			// The UDID belongs to a network device an admin assigned to a provider
+			continue
+		}
+		if err := store.SetDeviceProvider(discoveredDevice.UDID, providerNickname); err != nil {
+			slog.Warn(fmt.Sprintf("Failed to move device `%s` to provider `%s` - %s", discoveredDevice.UDID, providerNickname, err))
+			continue
+		}
+		slog.Info(fmt.Sprintf("Device `%s` moved from provider `%s` to provider `%s`", discoveredDevice.UDID, registeredDevice.Provider, providerNickname))
+		releaseDeviceForNewProvider(discoveredDevice.UDID, providerNickname)
+	}
+}
+
+// releaseDeviceForNewProvider drops everything the hub tracks about a device on its
+// previous host - a control lock or automation session there cannot continue on the
+// new one. The device shows as disconnected until the new host reports its state.
+func releaseDeviceForNewProvider(udid, providerNickname string) {
+	hubDevice, ok := devices.HubDeviceStore.Get(udid)
+	if !ok {
+		return
+	}
+	hubDevice.Mu.Lock()
+	defer hubDevice.Mu.Unlock()
+
+	// Pointing the store entry at the new host right away keeps the previous host
+	// from reporting on the device until the store reloads the registered devices
+	hubDevice.Device.Provider = providerNickname
+	hubDevice.Connected = false
+	hubDevice.ProviderState = "init"
+	hubDevice.ReleaseFromAutomation()
+	hubDevice.ReleaseLock()
+	hubDevice.IsAvailableForAutomation = false
 }
 
 // ProviderUpdateDeviceStreamSettings stores the stream settings a provider applied on a device.

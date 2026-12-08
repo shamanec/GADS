@@ -103,9 +103,34 @@ type ProviderDeviceSync struct {
 	EphemeralDevice *DBDevice `json:"ephemeral_device,omitempty"`
 }
 
+// DiscoveredDevice describes a USB device connected to a provider host that the
+// provider has no configuration for. The hub registers it (or moves it to the
+// reporting provider when it is already registered elsewhere) and hands it back
+// through the provider configuration.
+type DiscoveredDevice struct {
+	UDID string `json:"udid"`
+	// `android` or `ios`
+	OS string `json:"os"`
+	// Device name or model, used as the initial name of a newly registered device
+	Name string `json:"name,omitempty"`
+	// Empty when the provider could not read it yet (e.g. an unpaired iOS device)
+	OSVersion string `json:"os_version,omitempty"`
+}
+
+// ProviderDeviceFacts are properties a provider reads from a device itself. Empty
+// fields are unknown and leave the stored values untouched.
+type ProviderDeviceFacts struct {
+	OSVersion    string `json:"os_version,omitempty"`
+	ScreenWidth  string `json:"screen_width,omitempty"`
+	ScreenHeight string `json:"screen_height,omitempty"`
+}
+
 type ProviderData struct {
 	ProviderData Provider             `json:"provider"`
 	DeviceData   []ProviderDeviceSync `json:"device_data"`
+	// Connected devices the provider has no configuration for. Omitted when there are
+	// none, so the payload of a provider with nothing new is unchanged.
+	DiscoveredDevices []DiscoveredDevice `json:"discovered_devices,omitempty"`
 }
 
 type HubConfig struct {

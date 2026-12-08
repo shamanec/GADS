@@ -92,16 +92,92 @@ func TestDevices(t *testing.T) {
 		assert.Equal(t, "device-2", providerDevices[0].UDID)
 	})
 
-	t.Run("screen size update leaves the rest of the device alone", func(t *testing.T) {
-		require.NoError(t, store.UpdateDeviceScreenSize("device-1", "1080", "2400"))
-		require.NoError(t, store.UpdateDeviceScreenSize("unknown-device", "1", "1"), "an unknown device is not an error")
+	t.Run("facts update leaves the rest of the device alone", func(t *testing.T) {
+		require.NoError(t, store.UpdateDeviceFacts("device-1", models.ProviderDeviceFacts{OSVersion: "14", ScreenWidth: "1080", ScreenHeight: "2400"}))
+		require.NoError(t, store.UpdateDeviceFacts("unknown-device", models.ProviderDeviceFacts{ScreenWidth: "1"}), "an unknown device is not an error")
+
+		// Unknown (empty) facts keep what is stored
+		require.NoError(t, store.UpdateDeviceFacts("device-1", models.ProviderDeviceFacts{OSVersion: "15"}))
 
 		providerDevices, err := store.GetProviderDevices("provider-1")
 		require.NoError(t, err)
 		require.Len(t, providerDevices, 1)
+		assert.Equal(t, "15", providerDevices[0].OSVersion)
 		assert.Equal(t, "1080", providerDevices[0].ScreenWidth)
 		assert.Equal(t, "2400", providerDevices[0].ScreenHeight)
 		assert.Equal(t, "Pixel 8", providerDevices[0].Name)
+	})
+
+	t.Run("facts update publishes only real changes", func(t *testing.T) {
+		deviceChanges, unsubscribe := store.Subscribe(TopicDevices)
+		defer unsubscribe()
+
+		require.NoError(t, store.UpdateDeviceFacts("device-1", models.ProviderDeviceFacts{OSVersion: "15", ScreenWidth: "1080"}))
+		select {
+		case <-deviceChanges:
+			t.Fatal("reporting the stored facts again must not publish a change")
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		require.NoError(t, store.UpdateDeviceFacts("device-1", models.ProviderDeviceFacts{OSVersion: "16"}))
+		select {
+		case <-deviceChanges:
+		case <-time.After(2 * time.Second):
+			t.Fatal("a changed fact must publish a change")
+		}
+	})
+
+	t.Run("registering never overwrites a registered device", func(t *testing.T) {
+		registered, err := store.RegisterDeviceIfAbsent(&models.DBDevice{UDID: "device-1", Name: "Discovered again", Provider: "provider-2", Usage: "disabled"})
+		require.NoError(t, err)
+		assert.False(t, registered)
+
+		storedDevice, err := store.GetDevice("device-1")
+		require.NoError(t, err)
+		assert.Equal(t, "Pixel 8", storedDevice.Name)
+		assert.Equal(t, "provider-1", storedDevice.Provider)
+
+		registered, err = store.RegisterDeviceIfAbsent(&models.DBDevice{UDID: "device-3", OS: "android", Provider: "provider-1", Usage: "disabled"})
+		require.NoError(t, err)
+		assert.True(t, registered)
+
+		storedDevice, err = store.GetDevice("device-3")
+		require.NoError(t, err)
+		assert.Equal(t, "disabled", storedDevice.Usage)
+
+		_, err = store.GetDevice("unknown-device")
+		assert.ErrorIs(t, err, ErrNotFound)
+	})
+
+	t.Run("changing the provider moves only that", func(t *testing.T) {
+		require.NoError(t, store.SetDeviceProvider("device-3", "provider-2"))
+		assert.ErrorIs(t, store.SetDeviceProvider("unknown-device", "provider-2"), ErrNotFound)
+
+		// The provider column and the record must agree - listings filter by the column
+		providerDevices, err := store.GetProviderDevices("provider-2")
+		require.NoError(t, err)
+		require.Len(t, providerDevices, 2)
+		assert.Equal(t, "device-3", providerDevices[1].UDID)
+		assert.Equal(t, "provider-2", providerDevices[1].Provider)
+		assert.Equal(t, "disabled", providerDevices[1].Usage)
+
+		require.NoError(t, store.DeleteDevice("device-3"))
+	})
+
+	t.Run("deleted provider releases its USB devices only", func(t *testing.T) {
+		require.NoError(t, store.AddOrUpdateDevice(&models.DBDevice{UDID: "10.0.0.5:5555", OS: "androidtv", Provider: "provider-1"}))
+
+		require.NoError(t, store.ClearProviderFromUSBDevices("provider-1"))
+
+		usbDevice, err := store.GetDevice("device-1")
+		require.NoError(t, err)
+		assert.Empty(t, usbDevice.Provider)
+
+		networkDevice, err := store.GetDevice("10.0.0.5:5555")
+		require.NoError(t, err)
+		assert.Equal(t, "provider-1", networkDevice.Provider, "a network device keeps the provider an admin chose")
+
+		require.NoError(t, store.DeleteDevice("10.0.0.5:5555"))
 	})
 
 	t.Run("delete", func(t *testing.T) {

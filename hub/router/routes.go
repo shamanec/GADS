@@ -427,6 +427,13 @@ func DeleteProvider(c *gin.Context) {
 		return
 	}
 
+	// The USB devices the provider hosted stay registered with their configuration,
+	// without a host - the next provider that reports them picks them up
+	if err := db.GlobalStore.ClearProviderFromUSBDevices(nickname); err != nil {
+		api.InternalError(c, fmt.Sprintf("Provider deleted, but failed to release its devices - %s", err))
+		return
+	}
+
 	api.OKMessage(c, fmt.Sprintf("Successfully deleted provider with nickname `%s` from DB", nickname))
 }
 
@@ -1520,6 +1527,11 @@ func ProviderUpdate(c *gin.Context) {
 	// its tunnel is down - such devices cannot be controlled or automated and are
 	// treated as disconnected until the tunnel is back.
 	providerIsReachable := providerReachable(providerNickname)
+
+	// Devices connected to the provider host that it has no configuration for
+	if len(providerDeviceData.DiscoveredDevices) > 0 {
+		registerDiscoveredDevices(db.GlobalStore, providerNickname, providerDeviceData.DiscoveredDevices)
+	}
 
 	for i := range providerDeviceData.DeviceData {
 		providerDevice := &providerDeviceData.DeviceData[i]

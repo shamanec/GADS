@@ -115,6 +115,8 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 	providerGroup.GET(commontunnel.EndpointPath, ProviderTunnelHandler)
 	providerGroup.POST("/provider-update", ProviderUpdate)
 	providerGroup.GET("/provider-api/config", GetProviderBootstrap)
+	providerGroup.POST("/provider-api/devices/:udid/facts", ProviderUpdateDeviceFacts)
+	// Kept for providers that do not report device facts yet
 	providerGroup.POST("/provider-api/devices/:udid/screen-size", ProviderUpdateDeviceScreenSize)
 	providerGroup.POST("/provider-api/devices/:udid/stream-settings", ProviderUpdateDeviceStreamSettings)
 	providerGroup.POST("/provider-api/logs", ProviderAddLogs)

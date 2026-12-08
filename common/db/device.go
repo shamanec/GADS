@@ -47,22 +47,109 @@ func (s *Store) AddOrUpdateDevice(device *models.DBDevice) error {
 	return nil
 }
 
-// UpdateDeviceScreenSize persists only the screen dimensions detected by the provider.
-// A full record upsert would also rewrite configuration fields owned by the hub
+// GetDevice returns the registered device with the given UDID, or ErrNotFound.
+func (s *Store) GetDevice(udid string) (models.DBDevice, error) {
+	return queryRecord[models.DBDevice](s.main, `SELECT data FROM devices WHERE udid = ?`, udid)
+}
+
+// RegisterDeviceIfAbsent stores the device unless one with the same UDID is already
+// registered, and reports whether it was stored. An existing record is never touched -
+// it carries configuration set by an admin that a registration must not overwrite.
+func (s *Store) RegisterDeviceIfAbsent(device *models.DBDevice) (bool, error) {
+	encoded, err := encodeRecord(*device)
+	if err != nil {
+		return false, err
+	}
+	result, err := s.main.Exec(`
+		INSERT INTO devices (udid, provider, workspace_id, data) VALUES (?, ?, ?, ?)
+		ON CONFLICT(udid) DO NOTHING`,
+		device.UDID, device.Provider, device.WorkspaceID, encoded)
+	if err != nil {
+		return false, err
+	}
+	insertedRows, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if insertedRows == 0 {
+		return false, nil
+	}
+	s.publish(TopicDevices, device.UDID)
+	return true, nil
+}
+
+// SetDeviceProvider changes only the provider hosting the device, leaving the rest of
+// the record alone. Returns ErrNotFound when the device is not registered.
+func (s *Store) SetDeviceProvider(udid, providerNickname string) error {
+	// The provider lives in both the JSON record and its own column - the column
+	// is derived from the new JSON so the two cannot drift apart
+	err := modifyRecord(s.main,
+		`SELECT data FROM devices WHERE udid = ?1`,
+		`UPDATE devices SET data = ?1, provider = json_extract(?1, '$.provider') WHERE udid = ?2`,
+		func(device *models.DBDevice) {
+			device.Provider = providerNickname
+		}, udid)
+	if err != nil {
+		return err
+	}
+	s.publish(TopicDevices, udid)
+	return nil
+}
+
+// ClearProviderFromUSBDevices removes the provider from the USB devices it hosts, so
+// they are picked up by the next provider that reports them. Network devices keep
+// their provider - an admin chose it and has to choose the new one.
+func (s *Store) ClearProviderFromUSBDevices(providerNickname string) error {
+	providerDevices, err := s.GetProviderDevices(providerNickname)
+	if err != nil {
+		return err
+	}
+	for deviceIndex := range providerDevices {
+		providerDevice := &providerDevices[deviceIndex]
+		if !models.IsUSBDeviceOS(providerDevice.OS) {
+			continue
+		}
+		if err := s.SetDeviceProvider(providerDevice.UDID, ""); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpdateDeviceFacts persists only the properties a provider read from the device
+// itself. A full record upsert would also rewrite configuration fields owned by the hub
 // (audio settings, usage, stream type) with the provider's possibly stale in-memory copy.
-func (s *Store) UpdateDeviceScreenSize(udid, screenWidth, screenHeight string) error {
+// Empty facts are unknown and keep the stored value.
+func (s *Store) UpdateDeviceFacts(udid string, facts models.ProviderDeviceFacts) error {
+	factsChanged := false
+	// Writes a known fact over the stored value and notes whether it differed
+	applyFact := func(storedValue *string, reportedValue string) {
+		if reportedValue != "" && *storedValue != reportedValue {
+			*storedValue = reportedValue
+			factsChanged = true
+		}
+	}
+
 	err := modifyRecord(s.main,
 		`SELECT data FROM devices WHERE udid = ?`,
 		`UPDATE devices SET data = ? WHERE udid = ?`,
 		func(device *models.DBDevice) {
-			device.ScreenWidth = screenWidth
-			device.ScreenHeight = screenHeight
+			applyFact(&device.OSVersion, facts.OSVersion)
+			applyFact(&device.ScreenWidth, facts.ScreenWidth)
+			applyFact(&device.ScreenHeight, facts.ScreenHeight)
 		}, udid)
 	// Updating a device that is not registered changes nothing, it is not a failure
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	s.publish(TopicDevices, udid)
+	// Providers report facts on every device setup - only a real change is worth
+	// making every provider fetch its configuration again
+	if factsChanged {
+		s.publish(TopicDevices, udid)
+	}
 	return nil
 }
 
