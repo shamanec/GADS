@@ -76,6 +76,7 @@ The platform architecture consists of two main components:
 
 - 🛠️ **Easy Setup**
   - UI-based device management
+  - Android and iOS devices register themselves when connected to a provider host - [notes](./docs/provider.md#device-registration)
 - 🤖 **Automated Device Provisioning**
   - Per-device Appium server configuration (optional)
 - 📡 **Remote Control**

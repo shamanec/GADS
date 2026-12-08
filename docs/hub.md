@@ -100,10 +100,32 @@ All fields have tooltips to help you with the required information.
 
 ### Devices administration
 
-Device configurations are added via the `Admin` panel.  
-You have to provide all the required information and assign each device to a provider.  
-Changes to the device configuration require the respective provider instance restarted.  
-All fields have tooltips to help you with the required information.
+Devices are managed in `Admin > Devices`. All fields have tooltips to help you with the required information.
+
+#### Android and iOS devices
+
+Android and iOS devices register themselves - you do not add them by hand and you do not assign them to a provider.
+
+1. Connect the device over USB to a host that runs a provider providing its platform.
+2. Within a couple of seconds the device shows up in `Admin > Devices` as **Disabled**, in the default workspace, with the MJPEG stream type. Nothing is installed on the device or set up for it yet.
+3. Open the device for editing, set its name, workspace, stream type and the other options, change `Device usage` from `Disabled` and save.
+4. The provider picks up the change and provisions the device.
+
+Things to know:
+
+- **Provider** - set by the hub to the provider the device is connected to. Plug the device into the host of another provider and it moves to that provider with its configuration. The same device must not be visible to two providers at once - run a single provider per host.
+- **OS version and screen size** - read from the device by the provider and refreshed whenever the device is provisioned. They cannot be edited.
+- **Name** - starts as the device model and is yours to change.
+- **iOS devices that are not paired with the provider host yet** can show up with only their UDID. The rest is filled in when the device is enabled, which is when the provider pairs with it.
+- **Deleting a device** removes its configuration. If it is still connected it registers again as a new, disabled device - to keep a connected device out of the farm set its usage to `Disabled` instead.
+- **Deleting a provider** keeps its Android and iOS devices and their configuration. They have no provider until one reports them connected.
+- You can still add an Android or iOS device with `Add device` before connecting it, to prepare its configuration. It gets its provider, OS version and screen size when it is connected.
+
+Changes to a device apply without restarting the provider. Changing the stream type or the audio settings re-provisions the device.
+
+#### TV devices
+
+Android TV, Tizen, WebOS and Roku devices are reached over the network, so the provider has to be told about them. Add them with `Add device`, provide all the required information and select the provider that should connect to the device.
 
 **Android emulators** are the exception - providers with `Provide Android emulators?` enabled discover and report running emulators automatically as ephemeral devices. They never appear in `Admin > Devices` (there is nothing to configure), show up in the device selection list with an emulator badge while running, and are removed within ~15 seconds after the emulator or its provider stops. See the [provider documentation](./provider.md#android-emulators) for details.
 

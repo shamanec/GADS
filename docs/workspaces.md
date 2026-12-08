@@ -37,8 +37,8 @@ GADS implements a workspace-based organization system that enables device manage
 1. Go to the Admin Dashboard
 2. Select the "Devices" tab
 3. For new devices:
-   - Fill in the device details (choosing the workspace)
-   - Click "Add Device"
+   - Android and iOS devices register themselves in the default workspace when connected to a provider host - edit the device to move it to another workspace
+   - TV devices are added by hand: fill in the device details (choosing the workspace) and click "Add Device"
 4. For existing devices:
    - Locate the device card
    - Select a different workspace from the dropdown

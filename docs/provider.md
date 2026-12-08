@@ -13,6 +13,7 @@ The provider component is responsible for setting up the Appium servers and mana
   - [Windows](#windows)
 - [Dependencies Notes](#dependencies-notes)
 - [Device Notes](#device-notes)
+  - [Device registration](#device-registration)
   - [iOS Phones](#ios-phones)
   - [Android](#android-phone)
   - [Android Emulators](#android-emulators)
@@ -264,6 +265,25 @@ Fork is kept up to date with latest mainstream.
 
 ## Device Notes
 
+### Device registration
+
+Android phones and iOS devices connected over USB are found by the provider and registered in the hub automatically - there is nothing to add in the Admin UI first.
+
+- Every second the provider lists the devices connected to its host (`adb devices` for Android, usbmuxd for iOS). A device it has no configuration for is reported to the hub together with its name and OS version.
+- The hub registers it as **Disabled** in the default workspace. The provider does not touch the device until an admin enables it in `Admin > Devices` - see the [hub documentation](./hub.md#devices-administration).
+- Only platforms enabled in the provider configuration are discovered: `Provide Android?` for Android, `Provide iOS?` for iOS.
+- A device that is already registered and gets connected to this provider host moves to this provider and keeps its configuration.
+- Run a single provider per host. Two providers seeing the same device would keep taking it from each other.
+- Android: the device has to be authorized for USB debugging to be listed by adb. Until it is, nothing is registered.
+- iOS: the device is registered even before it is paired with the host. In that case it can show up with only its UDID - the name, iOS version and screen size are filled in after it is enabled and paired.
+- The OS version is read from the device every time it is provisioned, so it stays correct after an OS update.
+
+Not discovered:
+
+- Android emulators - they have their own flow, see [Android Emulators](#android-emulators).
+- Devices connected to adb over the network (`IP:PORT` serials and wireless debugging).
+- Android TV, Tizen, WebOS and Roku devices - the provider initiates the connection to them, so they are added in `Admin > Devices` with the provider selected. See their sections below.
+
 ### iOS Phones
 
 #### Enable Developer mode - iOS 16+ only
@@ -307,7 +327,7 @@ GADS supports iOS devices WebRTC video stream using the Broadcast Extension of t
 
 When the device is provisioned the provider starts the broadcast automatically - it launches the app, brings up the system broadcast popup, taps `Start Broadcast`, waits for the stream and closes the app. The broadcast keeps running after the app is closed. If a broadcast is already running the provider just uses it.
 
-The broadcast stops when the device is locked, rebooted or receives a phone call - re-provision the device to start it again.
+The broadcast stops when the device is locked, rebooted or receives a phone call - re-provision the device to start it again. For that reason the `Lock` and `Unlock` buttons are not shown in the remote control UI for devices using this stream type.
 
 If the automatic start fails you can start the broadcast manually and then re-provision the device:
 

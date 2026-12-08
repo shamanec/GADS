@@ -169,3 +169,47 @@ func TestProviderUpdateDoesNotMoveNetworkDevices(t *testing.T) {
 	assert.Equal(t, "provider-a", storedDevice.Provider)
 	assert.Equal(t, "androidtv", storedDevice.OS)
 }
+
+func TestPrepareDeviceForManualAdd(t *testing.T) {
+	// A USB device is registered ahead of time - the provider that reports it becomes its host
+	usbDevice := models.DBDevice{UDID: "R58M123ABC", OS: "android", Provider: "provider-a"}
+	prepareDeviceForManualAdd(&usbDevice)
+	assert.Empty(t, usbDevice.Provider)
+
+	// A network device is connected to by the provider the admin chose
+	networkDevice := models.DBDevice{UDID: "10.0.0.5:5555", OS: "androidtv", Provider: "provider-a"}
+	prepareDeviceForManualAdd(&networkDevice)
+	assert.Equal(t, "provider-a", networkDevice.Provider)
+}
+
+func TestApplyProviderOwnedDeviceFields(t *testing.T) {
+	t.Run("an admin update cannot change what the provider owns on a USB device", func(t *testing.T) {
+		storedDevice := models.DBDevice{
+			UDID: "R58M123ABC", OS: "android", Provider: "provider-a", OSVersion: "15", ScreenWidth: "1080", ScreenHeight: "2400",
+		}
+		// A form opened before the device moved hosts and was updated
+		staleForm := models.DBDevice{
+			UDID: "R58M123ABC", OS: "ios", Provider: "provider-b", OSVersion: "14", ScreenWidth: "", ScreenHeight: "",
+		}
+
+		applyProviderOwnedDeviceFields(&storedDevice, &staleForm)
+
+		assert.Equal(t, "provider-a", storedDevice.Provider)
+		assert.Equal(t, "android", storedDevice.OS)
+		assert.Equal(t, "15", storedDevice.OSVersion)
+		assert.Equal(t, "1080", storedDevice.ScreenWidth)
+		assert.Equal(t, "2400", storedDevice.ScreenHeight)
+	})
+
+	t.Run("a network device is still configured by the admin", func(t *testing.T) {
+		storedDevice := models.DBDevice{UDID: "10.0.0.5:5555", OS: "androidtv", Provider: "provider-a", OSVersion: "12"}
+		adminForm := models.DBDevice{UDID: "10.0.0.5:5555", OS: "androidtv", Provider: "provider-b", OSVersion: "14", ScreenWidth: "1920", ScreenHeight: "1080"}
+
+		applyProviderOwnedDeviceFields(&storedDevice, &adminForm)
+
+		assert.Equal(t, "provider-b", storedDevice.Provider)
+		assert.Equal(t, "14", storedDevice.OSVersion)
+		assert.Equal(t, "1920", storedDevice.ScreenWidth)
+		assert.Equal(t, "1080", storedDevice.ScreenHeight)
+	})
+}

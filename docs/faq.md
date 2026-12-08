@@ -4,6 +4,9 @@
     - GADS uses `adb` to detect devices. First run `adb devices` in terminal to determine if you actually have devices discovered.
     - Make sure you have enabled [USB Debugging](./provider.md#usb-debugging) on each device
     - Make sure you have accepted the popup for debugging after connecting the devices to the host
+    - Make sure `Provide Android?` is enabled in the provider configuration - only then are connected Android devices registered
+- *I connected a new Android or iOS device and it is registered, but nothing happens with it, why?*
+    - New devices are registered as `Disabled` so you can configure them first. Open the device in `Admin > Devices`, set it up and change `Device usage` - see [Devices administration](./hub.md#devices-administration)
 - *I have connected device, it appears as live in UI but I cannot connect to it, why?*
     - Could be a number of things, make sure you run the provider with `--log-level=debug` and observe the provider logs
     - Observe the respective device `appium.log` file as well

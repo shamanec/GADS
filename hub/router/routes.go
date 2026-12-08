@@ -1121,6 +1121,8 @@ func AddDevice(c *gin.Context) {
 		}
 	}
 
+	prepareDeviceForManualAdd(&device)
+
 	err = db.GlobalStore.AddOrUpdateDevice(&device)
 	if err != nil {
 		api.InternalError(c, "Failed to upsert device in DB")
@@ -1162,22 +1164,7 @@ func UpdateDevice(c *gin.Context) {
 	for _, dbDevice := range dbDevices {
 		if dbDevice.UDID == reqDevice.UDID {
 			// Update only the relevant data and only if something has changed
-			if dbDevice.Provider != reqDevice.Provider {
-				dbDevice.Provider = reqDevice.Provider
-			}
-			if reqDevice.OS != "" && dbDevice.OS != reqDevice.OS {
-				dbDevice.OS = reqDevice.OS
-			}
-			if dbDevice.ScreenHeight != reqDevice.ScreenHeight {
-				dbDevice.ScreenHeight = reqDevice.ScreenHeight
-			}
-
-			if dbDevice.ScreenWidth != reqDevice.ScreenWidth {
-				dbDevice.ScreenWidth = reqDevice.ScreenWidth
-			}
-			if reqDevice.OSVersion != "" && dbDevice.OSVersion != reqDevice.OSVersion {
-				dbDevice.OSVersion = reqDevice.OSVersion
-			}
+			applyProviderOwnedDeviceFields(&dbDevice, &reqDevice)
 			if reqDevice.Name != "" && reqDevice.Name != dbDevice.Name {
 				dbDevice.Name = reqDevice.Name
 			}
@@ -1223,6 +1210,37 @@ func UpdateDevice(c *gin.Context) {
 	}
 
 	api.NotFound(c, fmt.Sprintf("Device with udid `%s` does not exist in the DB", reqDevice.UDID))
+}
+
+// prepareDeviceForManualAdd adjusts a device an admin adds by hand. A USB device is
+// only being registered ahead of time - its host is whichever provider reports it
+// connected, so it starts without one whatever the request says. A network device
+// keeps the provider the admin chose, because that provider has to connect to it.
+func prepareDeviceForManualAdd(device *models.DBDevice) {
+	if models.IsUSBDeviceOS(device.OS) {
+		device.Provider = ""
+	}
+}
+
+// applyProviderOwnedDeviceFields copies the fields an admin may only set on network
+// devices from an update request onto the stored device. For USB devices they are
+// owned by the provider hosting the device - it reports the host by discovering the
+// device and reads the OS version and screen size from it - so an admin form
+// submitted with stale values must not overwrite them.
+func applyProviderOwnedDeviceFields(storedDevice *models.DBDevice, requestedDevice *models.DBDevice) {
+	if models.IsUSBDeviceOS(storedDevice.OS) {
+		return
+	}
+
+	storedDevice.Provider = requestedDevice.Provider
+	if requestedDevice.OS != "" {
+		storedDevice.OS = requestedDevice.OS
+	}
+	storedDevice.ScreenHeight = requestedDevice.ScreenHeight
+	storedDevice.ScreenWidth = requestedDevice.ScreenWidth
+	if requestedDevice.OSVersion != "" {
+		storedDevice.OSVersion = requestedDevice.OSVersion
+	}
 }
 
 // DeleteDevice godoc
