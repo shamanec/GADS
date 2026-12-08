@@ -173,30 +173,6 @@ func GetProviderBootstrap(c *gin.Context) {
 	})
 }
 
-// ProviderUpdateDeviceScreenSize stores the screen dimensions a provider detected on a device.
-func ProviderUpdateDeviceScreenSize(c *gin.Context) {
-	nickname := auth.AuthenticatedProviderNickname(c)
-	udid := c.Param("udid")
-
-	var screenSize models.ProviderScreenSizeUpdate
-	if err := c.ShouldBindJSON(&screenSize); err != nil {
-		api.BadRequest(c, "Invalid payload")
-		return
-	}
-
-	if !providerOwnsDevice(nickname, udid) {
-		api.Forbidden(c, fmt.Sprintf("Device `%s` is not registered to this provider", udid))
-		return
-	}
-
-	screenFacts := models.ProviderDeviceFacts{ScreenWidth: screenSize.ScreenWidth, ScreenHeight: screenSize.ScreenHeight}
-	if err := db.GlobalStore.UpdateDeviceFacts(udid, screenFacts); err != nil {
-		api.InternalError(c, fmt.Sprintf("Failed to update device screen size - %s", err))
-		return
-	}
-	api.OKMessage(c, "Device screen size updated")
-}
-
 // ProviderUpdateDeviceFacts stores the properties a provider read from a device it
 // hosts - OS version and screen dimensions.
 func ProviderUpdateDeviceFacts(c *gin.Context) {

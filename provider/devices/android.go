@@ -92,6 +92,9 @@ func (d *AndroidDevice) Setup() (retErr error) {
 
 	d.getHardwareModel()
 
+	if err := d.refreshOSVersion(); err != nil {
+		return resetWithError(d, "read the OS version", err)
+	}
 	if err := d.updateScreenSizeIfNeeded(); err != nil {
 		return resetWithError(d, "update screen dimensions with adb", err)
 	}
@@ -131,6 +134,23 @@ func (d *AndroidDevice) Setup() (retErr error) {
 	if err := d.setLiveUnlessReset(ctx); err != nil {
 		logger.ProviderLogger.LogWarnf("android_device_setup", "Setup for device `%v` stopped - %v", d.GetUDID(), err)
 		return err
+	}
+	return nil
+}
+
+// refreshOSVersion reads the Android version from the device. The registered version
+// is only a fallback - it is missing or outdated when the device was updated since it
+// was registered. Setup fails only when there is no version to work with at all.
+func (d *AndroidDevice) refreshOSVersion() error {
+	liveOSVersion, err := getAndroidOSVersion(d.GetSerial())
+	if err == nil {
+		err = d.applyLiveOSVersion(liveOSVersion)
+	}
+	if err != nil {
+		if d.SemVer == nil {
+			return err
+		}
+		logger.ProviderLogger.LogWarnf("android_device_setup", "Could not refresh the OS version of device `%s`, using the registered one `%s` - %s", d.GetUDID(), d.DBDevice.OSVersion, err)
 	}
 	return nil
 }
@@ -672,7 +692,7 @@ func (d *AndroidDevice) updateScreenSizeADB() error {
 		return nil
 	}
 
-	return persistDeviceScreenSize(d.GetUDID(), d.DBDevice.ScreenWidth, d.DBDevice.ScreenHeight)
+	return persistDeviceFacts(d.GetUDID(), models.ProviderDeviceFacts{ScreenWidth: d.DBDevice.ScreenWidth, ScreenHeight: d.DBDevice.ScreenHeight})
 }
 
 // GetInstalledAppBundleIDs returns the bundle identifiers (package names) of third-party installed apps.

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -103,6 +104,9 @@ func (d *IOSDevice) Setup() (retErr error) {
 	if err := d.pair(); err != nil {
 		return resetWithError(d, "pair device", err)
 	}
+	if err := d.refreshOSVersion(); err != nil {
+		return resetWithError(d, "read the OS version", err)
+	}
 	if err := d.checkDeveloperMode(); err != nil {
 		return resetWithError(d, "check developer mode status", err)
 	}
@@ -156,6 +160,26 @@ func (d *IOSDevice) initGoIOSDevice() error {
 		return fmt.Errorf("could not get go-ios DeviceEntry for device `%s` - %w", d.GetUDID(), err)
 	}
 	d.GoIOSDeviceEntry = goIosDeviceEntry
+	return nil
+}
+
+// refreshOSVersion reads the iOS version from the device, which is possible now that
+// it is paired. The registered version is only a fallback - it is missing when the
+// device was registered unpaired and outdated when iOS was updated since. Setup fails
+// only when there is no version to work with at all.
+func (d *IOSDevice) refreshOSVersion() error {
+	var liveOSVersion string
+	allValues, err := ios.GetValues(d.GoIOSDeviceEntry)
+	if err == nil {
+		liveOSVersion = allValues.Value.ProductVersion
+		err = d.applyLiveOSVersion(liveOSVersion)
+	}
+	if err != nil {
+		if d.SemVer == nil {
+			return err
+		}
+		logger.ProviderLogger.LogWarnf("ios_device_setup", "Could not refresh the OS version of device `%s`, using the registered one `%s` - %s", d.GetUDID(), d.DBDevice.OSVersion, err)
+	}
 	return nil
 }
 
@@ -853,10 +877,80 @@ func (d *IOSDevice) updateScreenSize(deviceMachineCode string) error {
 		d.DBDevice.ScreenHeight = dimensions.Height
 		d.DBDevice.ScreenWidth = dimensions.Width
 	} else {
-		return fmt.Errorf("could not find `%s` device machine code in the IOSDeviceInfoMap map", deviceMachineCode)
+		// A model newer than the map - ask the device itself
+		screenWidth, screenHeight, err := d.readScreenSizeFromDevice()
+		if err != nil {
+			return fmt.Errorf("device machine code `%s` is not in the IOSDeviceInfoMap map and the screen size could not be read from the device - %w", deviceMachineCode, err)
+		}
+		logger.ProviderLogger.LogInfof("ios_device_setup", "Device machine code `%s` of device `%s` is not in the IOSDeviceInfoMap map, using the screen size `%sx%s` reported by the device", deviceMachineCode, d.GetUDID(), screenWidth, screenHeight)
+		d.DBDevice.ScreenWidth = screenWidth
+		d.DBDevice.ScreenHeight = screenHeight
 	}
 
-	return persistDeviceScreenSize(d.GetUDID(), d.DBDevice.ScreenWidth, d.DBDevice.ScreenHeight)
+	return persistDeviceFacts(d.GetUDID(), models.ProviderDeviceFacts{ScreenWidth: d.DBDevice.ScreenWidth, ScreenHeight: d.DBDevice.ScreenHeight})
+}
+
+// lockdownScreenDomain is the lockdown domain that holds the display properties of a device.
+const lockdownScreenDomain = "com.apple.mobile.iTunes"
+
+// readScreenSizeFromDevice returns the screen size in points as reported by lockdown.
+// Lockdown reports the size in pixels together with the scale factor - GADS works
+// with points, like the IOSDeviceInfoMap map.
+func (d *IOSDevice) readScreenSizeFromDevice() (screenWidth string, screenHeight string, err error) {
+	lockdownConnection, err := ios.ConnectLockdownWithSession(d.GoIOSDeviceEntry)
+	if err != nil {
+		return "", "", err
+	}
+	defer lockdownConnection.Close()
+
+	// The three display properties, read one by one from the same connection
+	readScreenProperty := func(propertyName string) (float64, error) {
+		propertyValue, err := lockdownConnection.GetValueForDomain(propertyName, lockdownScreenDomain)
+		if err != nil {
+			return 0, fmt.Errorf("failed to read `%s` - %w", propertyName, err)
+		}
+		return lockdownNumber(propertyName, propertyValue)
+	}
+
+	pixelWidth, err := readScreenProperty("ScreenWidth")
+	if err != nil {
+		return "", "", err
+	}
+	pixelHeight, err := readScreenProperty("ScreenHeight")
+	if err != nil {
+		return "", "", err
+	}
+	scaleFactor, err := readScreenProperty("ScreenScaleFactor")
+	if err != nil {
+		return "", "", err
+	}
+
+	return pointsFromPixels(pixelWidth, scaleFactor), pointsFromPixels(pixelHeight, scaleFactor), nil
+}
+
+// lockdownNumber converts a numeric lockdown value, which the plist decoder returns
+// as an integer or a float depending on how the device encoded it.
+func lockdownNumber(propertyName string, propertyValue any) (float64, error) {
+	var number float64
+	switch typedValue := propertyValue.(type) {
+	case uint64:
+		number = float64(typedValue)
+	case int64:
+		number = float64(typedValue)
+	case float64:
+		number = typedValue
+	default:
+		return 0, fmt.Errorf("lockdown value `%s` is not a number - %v", propertyName, propertyValue)
+	}
+	if number <= 0 {
+		return 0, fmt.Errorf("lockdown value `%s` is not a positive number - %v", propertyName, propertyValue)
+	}
+	return number, nil
+}
+
+// pointsFromPixels converts a screen dimension from pixels to points.
+func pointsFromPixels(pixels, scaleFactor float64) string {
+	return strconv.Itoa(int(math.Round(pixels / scaleFactor)))
 }
 
 func (d *IOSDevice) getProcessPid(processName string) (uint64, error) {

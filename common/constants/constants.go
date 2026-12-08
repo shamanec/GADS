@@ -339,6 +339,11 @@ var IOSDeviceInfoMap = map[string]models.IOSModelData{
 		Height: "932",
 		Model:  "iPhone 16 Plus",
 	},
+	"iPhone17,5": {
+		Width:  "390",
+		Height: "844",
+		Model:  "iPhone 16e",
+	},
 	"iPhone17,1": {
 		Width:  "402",
 		Height: "874",
@@ -761,6 +766,76 @@ var IOSDeviceInfoMap = map[string]models.IOSModelData{
 		Width:  "744",
 		Height: "1133",
 		Model:  "iPad Mini 7(A17 Pro)",
+	},
+	"iPad14,8": {
+		Width:  "820",
+		Height: "1180",
+		Model:  "iPad Air 11\" (M2)",
+	},
+	"iPad14,9": {
+		Width:  "820",
+		Height: "1180",
+		Model:  "iPad Air 11\" (M2)",
+	},
+	"iPad14,10": {
+		Width:  "1024",
+		Height: "1366",
+		Model:  "iPad Air 13\" (M2)",
+	},
+	"iPad14,11": {
+		Width:  "1024",
+		Height: "1366",
+		Model:  "iPad Air 13\" (M2)",
+	},
+	"iPad15,3": {
+		Width:  "820",
+		Height: "1180",
+		Model:  "iPad Air 11\" (M3)",
+	},
+	"iPad15,4": {
+		Width:  "820",
+		Height: "1180",
+		Model:  "iPad Air 11\" (M3)",
+	},
+	"iPad15,5": {
+		Width:  "1024",
+		Height: "1366",
+		Model:  "iPad Air 13\" (M3)",
+	},
+	"iPad15,6": {
+		Width:  "1024",
+		Height: "1366",
+		Model:  "iPad Air 13\" (M3)",
+	},
+	"iPad15,7": {
+		Width:  "820",
+		Height: "1180",
+		Model:  "iPad (A16)",
+	},
+	"iPad15,8": {
+		Width:  "820",
+		Height: "1180",
+		Model:  "iPad (A16)",
+	},
+	"iPad16,3": {
+		Width:  "834",
+		Height: "1210",
+		Model:  "iPad Pro 11\" (M4)",
+	},
+	"iPad16,4": {
+		Width:  "834",
+		Height: "1210",
+		Model:  "iPad Pro 11\" (M4)",
+	},
+	"iPad16,5": {
+		Width:  "1032",
+		Height: "1376",
+		Model:  "iPad Pro 13\" (M4)",
+	},
+	"iPad16,6": {
+		Width:  "1032",
+		Height: "1376",
+		Model:  "iPad Pro 13\" (M4)",
 	},
 	"iPad17,1": {
 		Width:  "820",

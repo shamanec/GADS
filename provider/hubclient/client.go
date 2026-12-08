@@ -141,10 +141,10 @@ func (c *Client) SendUpdate(ctx context.Context, providerData models.ProviderDat
 	return updateResult.ConfigVersion, err
 }
 
-// UpdateScreenSize persists the screen dimensions detected on a device.
-func (c *Client) UpdateScreenSize(ctx context.Context, udid, screenWidth, screenHeight string) error {
-	payload := models.ProviderScreenSizeUpdate{ScreenWidth: screenWidth, ScreenHeight: screenHeight}
-	return c.doJSON(ctx, http.MethodPost, "/provider-api/devices/"+url.PathEscape(udid)+"/screen-size", payload, nil)
+// UpdateDeviceFacts persists the properties the provider read from a device it hosts.
+// Empty facts are left as they are stored in the hub.
+func (c *Client) UpdateDeviceFacts(ctx context.Context, udid string, facts models.ProviderDeviceFacts) error {
+	return c.doJSON(ctx, http.MethodPost, "/provider-api/devices/"+url.PathEscape(udid)+"/facts", facts, nil)
 }
 
 // SaveStreamSettings persists the stream settings applied on a device.

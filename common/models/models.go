@@ -372,6 +372,12 @@ func IsUSBDeviceOS(os string) bool {
 // androidTvUDIDPattern matches an explicit IP:PORT address (e.g. 10.30.50.107:5555).
 var androidTvUDIDPattern = regexp.MustCompile(`^([0-9]{1,3}\.){3}[0-9]{1,3}:\d+$`)
 
+// IsNetworkADBSerial reports whether an adb serial is an IP:PORT address - a device
+// connected over the network (e.g. an Android TV) and not over USB.
+func IsNetworkADBSerial(serial string) bool {
+	return androidTvUDIDPattern.MatchString(serial)
+}
+
 // rokuUDIDPattern matches a Roku IP address, optionally with a port (e.g. 10.30.50.112 or 10.30.50.112:8060).
 // Roku is reached over ECP (fixed port 8060), so only the IP is required.
 var rokuUDIDPattern = regexp.MustCompile(`^([0-9]{1,3}\.){3}[0-9]{1,3}(:\d+)?$`)

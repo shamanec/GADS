@@ -107,8 +107,8 @@ func TestClientEscapesDeviceUDIDInPath(t *testing.T) {
 
 	client := New(hub.URL, "provider-a", "gadsp_secret")
 	// Network device identifiers can contain characters that are not path safe
-	require.NoError(t, client.UpdateScreenSize(context.Background(), "192.168.1.5:5555/x", "1080", "2400"))
-	assert.Equal(t, "/provider-api/devices/192.168.1.5:5555%2Fx/screen-size", receivedPath)
+	require.NoError(t, client.UpdateDeviceFacts(context.Background(), "192.168.1.5:5555/x", models.ProviderDeviceFacts{ScreenWidth: "1080", ScreenHeight: "2400"}))
+	assert.Equal(t, "/provider-api/devices/192.168.1.5:5555%2Fx/facts", receivedPath)
 }
 
 func TestClientDownloadFile(t *testing.T) {

@@ -169,6 +169,9 @@ func updateProviderHub() {
 		for _, platDev := range allDevs {
 			syncPayload.DeviceData = append(syncPayload.DeviceData, platDev.ToSyncUpdate())
 		}
+		// Connected devices this provider has no configuration for - the hub registers
+		// them and they come back with the next configuration refresh
+		syncPayload.DiscoveredDevices = discoveredDevicesSnapshot()
 
 		updateCtx, cancelUpdate := context.WithTimeout(context.Background(), hubUpdateTimeout)
 		hubConfigVersion, err := hubclient.Default.SendUpdate(updateCtx, syncPayload)
@@ -232,9 +235,15 @@ func initializeDevice(dbDevice *models.DBDevice) error {
 // state first (e.g. mark discovered emulators ephemeral) can do so before the device
 // becomes visible to the other device loops.
 func createPlatformDevice(dbDevice *models.DBDevice) (PlatformDevice, error) {
-	sv, err := semver.NewVersion(dbDevice.OSVersion)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get semver for device `%s` - %s", dbDevice.UDID, err)
+	// A device registered before its OS version could be read (e.g. an unpaired iOS
+	// device) has none - it is read from the device when it is set up
+	var sv *semver.Version
+	if dbDevice.OSVersion != "" {
+		var err error
+		sv, err = semver.NewVersion(dbDevice.OSVersion)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get semver for device `%s` - %s", dbDevice.UDID, err)
+		}
 	}
 
 	// Create logs directory for the device if it doesn't already exist
@@ -352,7 +361,9 @@ func updateDevices() {
 		select {
 		case <-ticker.C:
 			syncDevicesFromHub()
-			connectedDevices := GetConnectedDevicesCommon()
+			connectedByPlatform := listConnectedDevices()
+			updateDiscoveredDevices(connectedByPlatform)
+			connectedDevices := connectedByPlatform.all()
 			if config.ProviderConfig.ProvideAndroidEmulators {
 				connectedDevices = reconcileAndroidEmulators(connectedDevices)
 			}
@@ -407,46 +418,63 @@ func Setup() {
 	}
 }
 
-// Gets all connected iOS and Android devices to the host
-func GetConnectedDevicesCommon() []string {
-	var connectedDevices []string
+// connectedDeviceLists holds the identifiers of the devices currently connected to the
+// host, by the tool that listed them. Device discovery needs to know where an
+// identifier came from - on its own it does not tell what kind of device it is.
+type connectedDeviceLists struct {
+	// Everything `adb devices` lists as ready - phones, Android TVs and emulators
+	android []string
+	ios     []string
+	tizen   []string
+	webos   []string
+	roku    []string
+}
 
-	var androidDevices []string
-	var iosDevices []string
-	var tizenDevices []string
-	var webosDevices []string
-	var rokuDevices []string
+// all returns the identifiers of every connected device, whatever its platform.
+func (lists connectedDeviceLists) all() []string {
+	var connectedDevices []string
+	connectedDevices = append(connectedDevices, lists.ios...)
+	connectedDevices = append(connectedDevices, lists.android...)
+	connectedDevices = append(connectedDevices, lists.tizen...)
+	connectedDevices = append(connectedDevices, lists.webos...)
+	connectedDevices = append(connectedDevices, lists.roku...)
+	return connectedDevices
+}
+
+// listConnectedDevices lists the devices connected to the host for every platform the
+// provider provides.
+func listConnectedDevices() connectedDeviceLists {
+	var lists connectedDeviceLists
 
 	// Android TV devices connect over ADB just like Android mobile devices, so the same
 	// `adb devices` listing is used; the concrete device type is resolved from the DB OS field.
 	// Emulators also appear in that listing, so providing only emulators needs it too.
 	if config.ProviderConfig.ProvideAndroid || config.ProviderConfig.ProvideAndroidTv || config.ProviderConfig.ProvideAndroidEmulators {
-		androidDevices = getConnectedDevicesAndroid()
+		lists.android = getConnectedDevicesAndroid()
 	}
 
 	if config.ProviderConfig.ProvideIOS {
-		iosDevices = getConnectedDevicesIOS()
+		lists.ios = getConnectedDevicesIOS()
 	}
 
 	if config.ProviderConfig.ProvideTizen {
-		tizenDevices = getConnectedDevicesTizen()
+		lists.tizen = getConnectedDevicesTizen()
 	}
 
 	if config.ProviderConfig.ProvideWebOS {
-		webosDevices = getConnectedDevicesWebOS()
+		lists.webos = getConnectedDevicesWebOS()
 	}
 
 	if config.ProviderConfig.ProvideRoku {
-		rokuDevices = getConnectedDevicesRoku()
+		lists.roku = getConnectedDevicesRoku()
 	}
 
-	connectedDevices = append(connectedDevices, iosDevices...)
-	connectedDevices = append(connectedDevices, androidDevices...)
-	connectedDevices = append(connectedDevices, tizenDevices...)
-	connectedDevices = append(connectedDevices, webosDevices...)
-	connectedDevices = append(connectedDevices, rokuDevices...)
+	return lists
+}
 
-	return connectedDevices
+// Gets all connected iOS and Android devices to the host
+func GetConnectedDevicesCommon() []string {
+	return listConnectedDevices().all()
 }
 
 // startSetup runs Setup in the background on a fresh context. It does nothing while the previous

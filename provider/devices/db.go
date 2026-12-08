@@ -14,23 +14,49 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Masterminds/semver"
+
 	"GADS/common/models"
 	"GADS/provider/config"
 	"GADS/provider/hubclient"
 )
 
-// persistDeviceScreenSize saves the screen dimensions detected on a device to the hub
-// and mirrors them into the cached device configuration, which the device sync loop
-// would otherwise use to overwrite the fresh values with the previous ones.
-func persistDeviceScreenSize(udid, screenWidth, screenHeight string) error {
+// persistDeviceFacts saves properties read from a device (OS version, screen
+// dimensions) to the hub and mirrors them into the cached device configuration, which
+// the device sync loop would otherwise use to overwrite the fresh values with the
+// previous ones. Empty facts are unknown and change nothing.
+func persistDeviceFacts(udid string, facts models.ProviderDeviceFacts) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := hubclient.Default.UpdateScreenSize(ctx, udid, screenWidth, screenHeight); err != nil {
-		return fmt.Errorf("failed to save device screen dimensions to the hub - %s", err)
+	if err := hubclient.Default.UpdateDeviceFacts(ctx, udid, facts); err != nil {
+		return fmt.Errorf("failed to save device facts to the hub - %s", err)
 	}
-	config.CacheDeviceScreenSize(udid, screenWidth, screenHeight)
+	config.CacheDeviceFacts(udid, facts)
 	return nil
+}
+
+// applyLiveOSVersion makes the OS version just read from the device the one the
+// provider works with, and saves it to the hub when it differs from the registered
+// one - a device is registered without a version when it could not be read at
+// discovery, and the registered version goes stale when the device OS is updated.
+func (r *RuntimeState) applyLiveOSVersion(liveOSVersion string) error {
+	liveSemVer, err := semver.NewVersion(liveOSVersion)
+	if err != nil {
+		return fmt.Errorf("OS version `%s` read from the device is not a valid version - %w", liveOSVersion, err)
+	}
+	r.SemVer = liveSemVer
+
+	if r.DBDevice.OSVersion == liveOSVersion {
+		return nil
+	}
+	r.DBDevice.OSVersion = liveOSVersion
+
+	// Ephemeral devices have no record in the hub to update
+	if r.Ephemeral {
+		return nil
+	}
+	return persistDeviceFacts(r.DBDevice.UDID, models.ProviderDeviceFacts{OSVersion: liveOSVersion})
 }
 
 // getHubProviderDevices returns the devices registered to this provider, keyed by

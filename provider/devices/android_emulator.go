@@ -125,7 +125,7 @@ func ensureEmulatorDevice(serial string, avdName string) (string, error) {
 		return udid, nil
 	}
 
-	osVersion, err := getEmulatorOSVersion(serial)
+	osVersion, err := getAndroidOSVersion(serial)
 	if err != nil {
 		return "", fmt.Errorf("could not detect OS version - %v", err)
 	}
@@ -205,11 +205,11 @@ func parseAvdNameOutput(output string) string {
 	return ""
 }
 
-// getEmulatorOSVersion returns a semver-parsable Android version for the emulator.
+// getAndroidOSVersion returns a semver-parsable Android version for the device or emulator.
 // Preview builds report a codename (e.g. `Baklava`) instead of a number as the
 // release version - fall back to the numeric API level for those.
-func getEmulatorOSVersion(serial string) (string, error) {
-	release, err := getEmulatorProp(serial, "ro.build.version.release")
+func getAndroidOSVersion(serial string) (string, error) {
+	release, err := getAndroidProp(serial, "ro.build.version.release")
 	if err != nil {
 		return "", err
 	}
@@ -217,14 +217,14 @@ func getEmulatorOSVersion(serial string) (string, error) {
 		return release, nil
 	}
 
-	sdk, err := getEmulatorProp(serial, "ro.build.version.sdk")
+	sdk, err := getAndroidProp(serial, "ro.build.version.sdk")
 	if err != nil {
 		return "", fmt.Errorf("release version `%s` is not semver-parsable and reading the API level failed - %v", release, err)
 	}
 	return sdk, nil
 }
 
-func getEmulatorProp(serial string, property string) (string, error) {
+func getAndroidProp(serial string, property string) (string, error) {
 	out, err := exec.Command("adb", "-s", serial, "shell", "getprop", property).Output()
 	if err != nil {
 		return "", fmt.Errorf("`getprop %s` failed - %v", property, err)

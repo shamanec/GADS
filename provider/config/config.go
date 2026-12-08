@@ -147,19 +147,29 @@ func DeviceStreamSettings(udid string) (models.DeviceStreamSettings, bool) {
 	return settings, ok
 }
 
-// CacheDeviceScreenSize records screen dimensions the provider just saved to the hub.
+// CacheDeviceFacts records device properties the provider just saved to the hub.
 // The device sync loop copies configuration from the cached device records onto the
-// live devices, so without this the freshly detected size would be overwritten by the
-// stale cached one until the next configuration refresh.
-func CacheDeviceScreenSize(udid, screenWidth, screenHeight string) {
+// live devices, so without this the freshly read values would be overwritten by the
+// stale cached ones until the next configuration refresh. Empty facts are unknown
+// and keep the cached value.
+func CacheDeviceFacts(udid string, facts models.ProviderDeviceFacts) {
 	bootstrapMutex.Lock()
 	defer bootstrapMutex.Unlock()
 	for deviceIndex := range bootstrap.Devices {
-		if bootstrap.Devices[deviceIndex].UDID == udid {
-			bootstrap.Devices[deviceIndex].ScreenWidth = screenWidth
-			bootstrap.Devices[deviceIndex].ScreenHeight = screenHeight
-			return
+		cachedDevice := &bootstrap.Devices[deviceIndex]
+		if cachedDevice.UDID != udid {
+			continue
 		}
+		if facts.OSVersion != "" {
+			cachedDevice.OSVersion = facts.OSVersion
+		}
+		if facts.ScreenWidth != "" {
+			cachedDevice.ScreenWidth = facts.ScreenWidth
+		}
+		if facts.ScreenHeight != "" {
+			cachedDevice.ScreenHeight = facts.ScreenHeight
+		}
+		return
 	}
 }
 

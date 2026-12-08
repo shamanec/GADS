@@ -69,12 +69,6 @@ type ProviderLogBatch struct {
 	AppiumLogs map[string][]AppiumPluginLog `json:"appium_logs,omitempty"`
 }
 
-// ProviderScreenSizeUpdate is sent by a provider when it detects a device screen size.
-type ProviderScreenSizeUpdate struct {
-	ScreenWidth  string `json:"screen_width"`
-	ScreenHeight string `json:"screen_height"`
-}
-
 // ProviderSecretResponse returns a freshly generated provider secret - the only time it is readable.
 type ProviderSecretResponse struct {
 	Nickname string `json:"nickname"`
