@@ -127,6 +127,39 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 		os.Exit(1)
 	}
 
+	oidcIssuer, _ := flags.GetString("oidc-issuer")
+	oidcClientID, _ := flags.GetString("oidc-client-id")
+	oidcClientSecret, _ := flags.GetString("oidc-client-secret")
+	if env := os.Getenv("GADS_OIDC_CLIENT_SECRET"); env != "" {
+		oidcClientSecret = env
+	}
+	oidcRedirectURL, _ := flags.GetString("oidc-redirect-url")
+	oidcScopes, _ := flags.GetStringSlice("oidc-scopes")
+	oidcUsernameClaim, _ := flags.GetString("oidc-username-claim")
+	oidcGroupsClaim, _ := flags.GetString("oidc-groups-claim")
+	oidcUserGroup, _ := flags.GetString("oidc-user-group")
+	oidcAdminGroup, _ := flags.GetString("oidc-admin-group")
+	oidcButtonLabel, _ := flags.GetString("oidc-button-label")
+	err = auth.ConfigureOIDC(auth.OIDCConfig{
+		Issuer:        oidcIssuer,
+		ClientID:      oidcClientID,
+		ClientSecret:  oidcClientSecret,
+		RedirectURL:   oidcRedirectURL,
+		Scopes:        oidcScopes,
+		UsernameClaim: oidcUsernameClaim,
+		GroupsClaim:   oidcGroupsClaim,
+		UserGroup:     oidcUserGroup,
+		AdminGroup:    oidcAdminGroup,
+		ButtonLabel:   oidcButtonLabel,
+	})
+	if err != nil {
+		slog.Error(fmt.Sprintf("Invalid OIDC configuration: %v", err))
+		os.Exit(1)
+	}
+	if auth.OIDCEnabled() {
+		fmt.Printf("Single sign-on enabled with %s (user group %q, admin group %q)\n", oidcIssuer, oidcUserGroup, oidcAdminGroup)
+	}
+
 	devices.InitHubDevicesData()
 	// Start a goroutine that continuously gets the latest devices data from MongoDB
 	go devices.GetLatestDBDevices()
