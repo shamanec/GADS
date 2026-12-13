@@ -49,6 +49,16 @@ func main() {
 		"\nTokens are automatically renewed while they are being used, so this is effectively an inactivity timeout")
 	hubCmd.Flags().Duration("max-session-age", 24*time.Hour, "Maximum total lifetime of a user session, no matter how many times its token was renewed."+
 		"\nUse 0 for no limit. Tokens from the OAuth2 client credentials flow are not affected")
+	hubCmd.Flags().String("oidc-issuer", "", "OpenID Connect issuer URL; enables single sign-on next to password logins")
+	hubCmd.Flags().String("oidc-client-id", "", "OpenID Connect client ID")
+	hubCmd.Flags().String("oidc-client-secret", "", "OpenID Connect client secret. Prefer the GADS_OIDC_CLIENT_SECRET environment variable, which keeps it out of the process list")
+	hubCmd.Flags().String("oidc-redirect-url", "", "Callback URL registered with the provider, e.g. https://gads.example.com/auth/oidc/callback")
+	hubCmd.Flags().StringSlice("oidc-scopes", nil, "Scopes to request (default openid,profile,email,groups)")
+	hubCmd.Flags().String("oidc-username-claim", "preferred_username", "Claim used as the GADS username")
+	hubCmd.Flags().String("oidc-groups-claim", "groups", "Claim listing the user's groups")
+	hubCmd.Flags().String("oidc-user-group", "", "Group whose members may sign in with the user role")
+	hubCmd.Flags().String("oidc-admin-group", "", "Group whose members may sign in with the admin role")
+	hubCmd.Flags().String("oidc-button-label", "Log in with SSO", "Label of the sign-in button on the login page")
 	rootCmd.AddCommand(hubCmd)
 
 	// Provider Command

@@ -13,7 +13,6 @@ import (
 	"GADS/hub/auth"
 	"GADS/hub/config"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -55,11 +54,15 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 				return
 			}
 
-			if path != "/" {
-				_, err := uiFS.Open(strings.TrimPrefix(path, "/"))
-				if err != nil {
-					return
-				}
+			if path == "/" || path == "/index.html" {
+				serveIndex(c, uiFS)
+				c.Abort()
+				return
+			}
+
+			_, err := uiFS.Open(strings.TrimPrefix(path, "/"))
+			if err != nil {
+				return
 			}
 
 			fileServer := http.FileServer(http.FS(uiFS))
@@ -80,25 +83,13 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 			return
 		}
 
-		indexFile, err := uiFS.Open("index.html")
-		if err != nil {
-			c.AbortWithStatus(http.StatusInternalServerError)
-			return
-		}
-		defer indexFile.Close()
-
-		stat, err := indexFile.Stat()
-		if err != nil {
-			c.AbortWithStatus(http.StatusInternalServerError)
-			return
-		}
-
-		http.ServeContent(c.Writer, c.Request, "index.html", stat.ModTime(), indexFile.(io.ReadSeeker))
+		serveIndex(c, uiFS)
 	})
 
 	authGroup := r.Group("/")
 	// Unauthenticated endpoints
 	authGroup.POST("/authenticate", auth.LoginHandler)
+	auth.RegisterOIDCRoutes(authGroup)
 	authGroup.GET("/available-devices", AvailableDevicesSSE)
 	authGroup.GET("/admin/provider/:nickname/info", ProviderInfoSSE)
 	authGroup.GET("/devices/control/:udid/in-use", DeviceInUseWS)
@@ -185,4 +176,16 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 	registerGridRoutes(r.Group("/grid"))
 
 	return r
+}
+
+// serveIndex serves the UI's index.html, with the SSO button added when single
+// sign-on is configured.
+func serveIndex(c *gin.Context, uiFS fs.FS) {
+	index, err := fs.ReadFile(uiFS, "index.html")
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
+	c.Header("Cache-Control", "no-cache")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", auth.InjectOIDCButton(index))
 }
