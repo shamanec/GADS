@@ -123,7 +123,7 @@ func (d *IOSDevice) UploadFile(ctx context.Context, localFilePath string, fileNa
 	}
 	// The app is only needed for the upload, close it whatever the outcome
 	defer func() {
-		if err := d.KillAppOld(gadsIOSAppBundleID); err != nil {
+		if err := d.killAppWithGoIOS(gadsIOSAppBundleID); err != nil {
 			logger.ProviderLogger.LogWarnf("ios_file_upload", "Could not close the GADS app on device `%s` - %s", d.GetUDID(), err)
 		}
 	}()

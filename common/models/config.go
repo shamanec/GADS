@@ -9,6 +9,11 @@
 
 package models
 
+import (
+	"fmt"
+	"strings"
+)
+
 type Provider struct {
 	OS               string `json:"os" bson:"os"`
 	Nickname         string `json:"nickname" bson:"nickname"`
@@ -153,6 +158,29 @@ type TURNConfig struct {
 	SharedSecret string `json:"shared_secret" bson:"shared_secret"`
 	TTL          int    `json:"ttl" bson:"ttl"` // Time-to-live in seconds (default: 3600)
 	Enabled      bool   `json:"enabled" bson:"enabled"`
+}
+
+// RequiresWebDriverAgent reports whether the provider cannot work without a WebDriverAgent
+// IPA and bundle ID: it sets up iOS devices and runs Appium servers, and Appium drives
+// iOS only through WebDriverAgent. A provider without Appium servers needs WebDriverAgent
+// only for devices below iOS 18, so there it is optional.
+func (p *Provider) RequiresWebDriverAgent() bool {
+	return p.ProvideIOS && p.SetupAppiumServers
+}
+
+// ValidateWebDriverAgent rejects a provider that requires WebDriverAgent but has no
+// IPA or no bundle ID assigned.
+func (p *Provider) ValidateWebDriverAgent() error {
+	if !p.RequiresWebDriverAgent() {
+		return nil
+	}
+	if strings.TrimSpace(p.WebDriverAgentIPA) == "" {
+		return fmt.Errorf("a WebDriverAgent IPA is required when the provider sets up iOS devices and Appium servers")
+	}
+	if strings.TrimSpace(p.WdaBundleID) == "" {
+		return fmt.Errorf("the WebDriverAgent bundle ID is required when the provider sets up iOS devices and Appium servers")
+	}
+	return nil
 }
 
 // RegularizeProviderState applies business rules to ensure provider configuration is consistent

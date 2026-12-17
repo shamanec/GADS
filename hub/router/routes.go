@@ -350,6 +350,10 @@ func AddProvider(c *gin.Context) {
 	}
 
 	provider.RegularizeProviderState()
+	if err := provider.ValidateWebDriverAgent(); err != nil {
+		api.BadRequest(c, err.Error())
+		return
+	}
 
 	err = db.GlobalStore.AddOrUpdateProvider(provider)
 	if err != nil {
@@ -398,6 +402,10 @@ func UpdateProvider(c *gin.Context) {
 	}
 
 	provider.RegularizeProviderState()
+	if err := provider.ValidateWebDriverAgent(); err != nil {
+		api.BadRequest(c, err.Error())
+		return
+	}
 
 	err = db.GlobalStore.AddOrUpdateProvider(provider)
 	if err != nil {

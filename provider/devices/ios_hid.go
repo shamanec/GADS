@@ -51,8 +51,12 @@ func hidControlUsable(interactionMethod string, osVersion *semver.Version, suppo
 }
 
 // UsesHIDControl reports whether remote control actions for this device go through
-// CoreDevice HID instead of WebDriverAgent.
+// CoreDevice HID instead of WebDriverAgent. A device that runs without WebDriverAgent
+// has no other way, so there HID is used whatever interaction method is configured.
 func (d *IOSDevice) UsesHIDControl() bool {
+	if !d.UsesWebDriverAgent() {
+		return true
+	}
 	usable, _ := hidControlUsable(d.DBDevice.InteractionMethod, d.SemVer, d.GoIOSDeviceEntry.SupportsRsd())
 	return usable
 }
@@ -75,6 +79,10 @@ func (d *IOSDevice) NormalizeHIDCoordinates(x, y float64) (normalizedX, normaliz
 // logInteractionMethod reports, once per setup run, when a device configured for HID
 // stays on WebDriverAgent - otherwise nothing would tell the admin the setting was ignored.
 func (d *IOSDevice) logInteractionMethod() {
+	if !d.UsesWebDriverAgent() {
+		logger.ProviderLogger.LogInfof("ios_device_setup", "Device `%s` runs without WebDriverAgent and uses CoreDevice HID for remote control actions", d.GetUDID())
+		return
+	}
 	if d.DBDevice.InteractionMethod != models.InteractionMethodHID {
 		return
 	}

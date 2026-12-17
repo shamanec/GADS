@@ -79,7 +79,7 @@ To specify a folder, create it on your machine and provide it at startup using t
 
 #### iOS
 
-- **Prepare** [WebDriverAgent](#build-webdriveragent-ipa-file-manually-using-xcode).
+- **Prepare** [WebDriverAgent](#build-webdriveragent-ipa-file-manually-using-xcode) - [not always needed](#when-is-webdriveragent-needed) on a provider without Appium servers.
 - (Optional) **Supervise** [your iOS devices](#supervise-devices).
 
 #### Tizen
@@ -115,7 +115,7 @@ To specify a folder, create it on your machine and provide it at startup using t
 #### iOS
 
 - **Install** [usbmuxd](#usbmuxd) if providing iOS devices.
-- **Prepare** [WebDriverAgent](#prebuilt-custom-webdriveragent).
+- **Prepare** [WebDriverAgent](#prebuilt-custom-webdriveragent) - [not always needed](#when-is-webdriveragent-needed) on a provider without Appium servers.
 - (Optional) **Supervise** [your iOS devices](#supervise-devices).
 
 #### Tizen
@@ -156,7 +156,7 @@ To specify a folder, create it on your machine and provide it at startup using t
 #### iOS
 
 - **Install** [iTunes](#itunes) if providing iOS devices.
-- **Prepare** [WebDriverAgent](#prebuilt-custom-webdriveragent).
+- **Prepare** [WebDriverAgent](#prebuilt-custom-webdriveragent) - [not always needed](#when-is-webdriveragent-needed) on a provider without Appium servers.
 - (Optional) **Supervise** [your iOS devices](#supervise-devices).
 
 #### Tizen
@@ -227,6 +227,23 @@ GADS supports only WebDriverAgent from my [fork](https://github.com/shamanec/Web
 The fork has optimizations for the mjpeg video stream and additional endpoints for faster tap/swipe interactions that are not available in the mainstream repo.  
 Additionally those endpoints require different coordinates for interaction from mainstream WDA which forces separate handling for the remote control which is too much work.  
 Fork is kept up to date with latest mainstream.
+
+#### When is WebDriverAgent needed
+
+After uploading the ipa, select it as `WebDriverAgent IPA` and fill in the `WDA bundle ID` in the provider configuration in `Admin > Providers`. Whether that is mandatory depends on the provider:
+
+| Provider | WebDriverAgent IPA and bundle ID |
+|---|---|
+| Provides iOS devices and sets up Appium servers | Mandatory - the hub does not save the provider without them. Appium drives iOS through WebDriverAgent, so it is installed and run on every iOS device |
+| Provides iOS devices without Appium servers | Optional |
+
+On a provider without Appium servers:
+
+- Devices on **iOS 18 or newer** never get WebDriverAgent installed or started, even when an ipa is assigned. Their remote control goes through [HID](#remote-control-over-hid---optional) and `go-ios` only.
+  - They must use the `Broadcast Extension` [stream type](#prepare-broadcast-extension-for-webrtc-video---optional), because the MJPEG and FFmpeg WebRTC streams come from WebDriverAgent. Device setup fails with a message in the provider log when another stream type is selected.
+  - The HID limitations apply: no pinch, no orientation change, and the orientation is always reported as portrait.
+- Devices **below iOS 18** still get WebDriverAgent installed and use it for the remote control and the video stream. When no ipa and bundle ID are assigned to the provider, their setup fails with a message in the provider log.
+- An assigned ipa is always downloaded by the provider on start.
 
 #### Prebuilt custom WebDriverAgent
 
@@ -339,7 +356,8 @@ If the automatic start fails you can start the broadcast manually and then re-pr
 By default the remote control actions of iOS devices go through WebDriverAgent. On iOS 18 and newer they can go through the CoreDevice HID services of the device instead, which inject real touch, keyboard and hardware button input.
 
 - Set `Remote control method` to `HID (iOS 18+)` for the device in the Admin panel - the change applies right away, no re-provisioning is needed
-- WebDriverAgent is still installed and started on the device because Appium needs it, HID only replaces the remote control actions
+- On a provider that sets up Appium servers WebDriverAgent is still installed and started on the device because Appium needs it, HID only replaces the remote control actions
+- On a provider without Appium servers iOS 18+ devices always use HID, whatever is selected here - see [When is WebDriverAgent needed](#when-is-webdriveragent-needed)
 - A device below iOS 18 that is configured for HID keeps using WebDriverAgent, the provider logs a warning about it during device setup
 
 What goes through HID:

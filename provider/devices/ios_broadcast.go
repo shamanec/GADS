@@ -108,7 +108,7 @@ func (d *IOSDevice) startBroadcast() error {
 
 	// The app is only needed to bring up the sheet, close it whatever the outcome
 	defer func() {
-		if err := d.KillAppOld(gadsIOSAppBundleID); err != nil {
+		if err := d.killAppWithGoIOS(gadsIOSAppBundleID); err != nil {
 			logger.ProviderLogger.LogWarnf("ios_device_setup", "Could not close the GADS app on device `%s` - %s", d.GetUDID(), err)
 		}
 	}()

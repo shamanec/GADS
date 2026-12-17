@@ -72,7 +72,9 @@ const (
 	// InteractionMethodWDA sends remote control actions through WebDriverAgent
 	InteractionMethodWDA = "wda"
 	// InteractionMethodHID sends remote control actions through the CoreDevice HID services.
-	// WebDriverAgent still runs on the device because Appium needs it.
+	// On a provider that sets up Appium servers WebDriverAgent still runs on the device
+	// because Appium needs it. On a provider without Appium servers iOS 18+ devices run
+	// without WebDriverAgent and always use HID, whatever is configured here.
 	InteractionMethodHID = "hid"
 )
 

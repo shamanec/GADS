@@ -107,6 +107,10 @@ func (d *IOSDevice) Setup() (retErr error) {
 	if err := d.refreshOSVersion(); err != nil {
 		return resetWithError(d, "read the OS version", err)
 	}
+	// Needs the OS version read above: it decides whether the device runs WebDriverAgent
+	if err := d.checkWebDriverAgentRequirements(); err != nil {
+		return err // already reset inside
+	}
 	if err := d.checkDeveloperMode(); err != nil {
 		return resetWithError(d, "check developer mode status", err)
 	}
@@ -126,11 +130,13 @@ func (d *IOSDevice) Setup() (retErr error) {
 		return resetWithError(d, "allocate or forward ports", err)
 	}
 
-	if err := d.startWebDriverAgent(); err != nil {
-		return err // already reset inside
-	}
-	if err := d.waitForWebDriverAgent(); err != nil {
-		return err // already reset inside
+	if d.UsesWebDriverAgent() {
+		if err := d.startWebDriverAgent(); err != nil {
+			return err // already reset inside
+		}
+		if err := d.waitForWebDriverAgent(); err != nil {
+			return err // already reset inside
+		}
 	}
 
 	if d.DBDevice.StreamType == models.IOSWebRTCBroadcastExtensionId {
@@ -259,27 +265,30 @@ func (d *IOSDevice) allocateAndForwardPorts() error {
 	// in `init` (e.g. reset concurrently mid-setup), so ports allocated later in that run stay held
 	providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.WDAStreamPort, &d.GadsAppPort)
 
-	wdaPort, err := providerutil.GetFreePort()
-	if err != nil {
-		return fmt.Errorf("could not allocate free WebDriverAgent port - %w", err)
+	// The WebDriverAgent server and MJPEG stream ports exist only on a device that runs it
+	if d.UsesWebDriverAgent() {
+		wdaPort, err := providerutil.GetFreePort()
+		if err != nil {
+			return fmt.Errorf("could not allocate free WebDriverAgent port - %w", err)
+		}
+		d.WDAPort = wdaPort
+
+		wdaStreamPort, err := providerutil.GetFreePort()
+		if err != nil {
+			return fmt.Errorf("could not allocate free WebDriverAgent stream port - %w", err)
+		}
+		d.WDAStreamPort = wdaStreamPort
+
+		go d.goIosForward(d.WDAPort, "8100")
+		go d.goIosForward(d.WDAStreamPort, "9100")
 	}
-	d.WDAPort = wdaPort
 
 	streamPort, err := providerutil.GetFreePort()
 	if err != nil {
 		return fmt.Errorf("could not allocate free iOS stream port - %w", err)
 	}
 	d.StreamPort = streamPort
-
-	wdaStreamPort, err := providerutil.GetFreePort()
-	if err != nil {
-		return fmt.Errorf("could not allocate free WebDriverAgent stream port - %w", err)
-	}
-	d.WDAStreamPort = wdaStreamPort
-
-	go d.goIosForward(d.WDAPort, "8100")
 	go d.goIosForward(d.StreamPort, gadsIOSBroadcastStreamDevicePort)
-	go d.goIosForward(d.WDAStreamPort, "9100")
 
 	// The GADS app server is used to start the broadcast and to upload files
 	gadsAppPort, err := providerutil.GetFreePort()
@@ -386,8 +395,12 @@ func (d *IOSDevice) goIosForward(hostPort string, devicePort string) {
 	cl.Close()
 }
 
-// UpdateStreamSettingsOnDevice updates WebDriverAgent stream settings.
+// UpdateStreamSettingsOnDevice updates WebDriverAgent stream settings. They configure
+// the WebDriverAgent MJPEG stream, so there is nothing to update on a device without it.
 func (d *IOSDevice) UpdateStreamSettingsOnDevice() error {
+	if !d.UsesWebDriverAgent() {
+		return nil
+	}
 	mjpegSettings := models.WDAMjpegSettingsNew{
 		Framerate:         d.StreamTargetFPS,
 		ScreenshotQuality: d.StreamJpegQuality,
@@ -1057,8 +1070,9 @@ func (d *IOSDevice) GetRunningApps() ([]models.RunningApp, error) {
 	return runningApps, nil
 }
 
-// KillApp kills a running app by bundle identifier.
-func (d *IOSDevice) KillAppOld(bundleIdentifier string) error {
+// killAppWithGoIOS kills a running app by bundle identifier through the go-ios
+// instruments services. It does not need WebDriverAgent.
+func (d *IOSDevice) killAppWithGoIOS(bundleIdentifier string) error {
 	var allApps []installationproxy.AppInfo
 	var processList []instruments.ProcessInfo
 
@@ -1111,6 +1125,9 @@ func (d *IOSDevice) KillAppOld(bundleIdentifier string) error {
 }
 
 func (d *IOSDevice) KillApp(bundleId string) error {
+	if !d.UsesWebDriverAgent() {
+		return d.killAppWithGoIOS(bundleId)
+	}
 	url := fmt.Sprintf("http://localhost:%v/wda/apps/terminate", d.GetWDAPort())
 	body := strings.NewReader(fmt.Sprintf(`{"bundleId":%q}`, bundleId))
 	client := &http.Client{Timeout: 20 * time.Second}
@@ -1140,7 +1157,13 @@ func (d *IOSDevice) GetHardwareModel() (string, error) {
 
 // GetCurrentRotation returns "portrait" or "landscape" based on the interface
 // orientation of the foreground application reported by WebDriverAgent.
+//
+// Without WebDriverAgent there is nothing to read the orientation from, so the
+// device is reported as portrait.
 func (d *IOSDevice) GetCurrentRotation() (string, error) {
+	if !d.UsesWebDriverAgent() {
+		return "portrait", nil
+	}
 	url := fmt.Sprintf("http://localhost:%v/orientation", d.GetWDAPort())
 	client := &http.Client{Timeout: 20 * time.Second}
 
@@ -1176,6 +1199,9 @@ func (d *IOSDevice) GetCurrentRotation() (string, error) {
 // app does not support it. A non-OK status only means the rotation was not
 // applied - the caller reads the rotation back to report the effective one.
 func (d *IOSDevice) ChangeRotation(rotation string) error {
+	if !d.UsesWebDriverAgent() {
+		return fmt.Errorf("changing the rotation is not supported for iOS devices that run without WebDriverAgent")
+	}
 	url := fmt.Sprintf("http://localhost:%v/orientation", d.GetWDAPort())
 	body := strings.NewReader(fmt.Sprintf(`{"orientation":%q}`, strings.ToUpper(rotation)))
 	client := &http.Client{Timeout: 20 * time.Second}

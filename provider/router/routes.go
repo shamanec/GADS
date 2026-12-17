@@ -299,6 +299,12 @@ func DeviceInfo(c *gin.Context) {
 	case "ios":
 		_, resp.UsesHIDControl = hidControlDevice(platDev)
 
+		if iosDev, isIOSDevice := platDev.(*devices.IOSDevice); isIOSDevice && !iosDev.UsesWebDriverAgent() {
+			// The orientation is only known to WebDriverAgent
+			resp.CurrentRotation = "portrait"
+			break
+		}
+
 		wdaResp, err := wdaRequest(platDev, http.MethodGet, "orientation", nil)
 		if err != nil {
 			resp.CurrentRotation = "portrait"

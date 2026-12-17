@@ -7,6 +7,8 @@
     - Make sure `Provide Android?` is enabled in the provider configuration - only then are connected Android devices registered
 - *I connected a new Android or iOS device and it is registered, but nothing happens with it, why?*
     - New devices are registered as `Disabled` so you can configure them first. Open the device in `Admin > Devices`, set it up and change `Device usage` - see [Devices administration](./hub.md#devices-administration)
+- *My provider does not set up Appium servers and my iOS device never finishes its setup, why?*
+    - Devices on iOS 18 or newer run without WebDriverAgent there and need the `Broadcast Extension` stream type. Devices below iOS 18 need a WebDriverAgent IPA and bundle ID assigned to the provider. The provider log has the exact reason - see [When is WebDriverAgent needed](./provider.md#when-is-webdriveragent-needed)
 - *I have connected device, it appears as live in UI but I cannot connect to it, why?*
     - Could be a number of things, make sure you run the provider with `--log-level=debug` and observe the provider logs
     - Observe the respective device `appium.log` file as well

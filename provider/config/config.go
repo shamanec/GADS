@@ -71,7 +71,9 @@ func SetupConfig(nickname, folder, hubAddress string) {
 	provider := fetchedBootstrap.Provider
 	provider.ProviderFolder = folder
 	provider.HubAddress = strings.TrimSuffix(hubAddress, "/")
-	if !strings.HasSuffix(provider.WdaBundleID, ".xctrunner") {
+	// An empty bundle ID stays empty - a provider without Appium servers may have no
+	// WebDriverAgent at all, and the suffix alone would look like a configured one
+	if provider.WdaBundleID != "" && !strings.HasSuffix(provider.WdaBundleID, ".xctrunner") {
 		provider.WdaBundleID = fmt.Sprintf("%s.xctrunner", provider.WdaBundleID)
 	}
 
@@ -190,15 +192,49 @@ func SetupIOSSupervisionProfileFile() error {
 	return hubclient.Default.DownloadFileByName(ctx, "supervision.p12", ProviderConfig.ProviderFolder)
 }
 
+// webDriverAgentAvailable is true once the WebDriverAgent IPA was downloaded and a
+// bundle ID to run it with is configured. Set once at startup, read during device setup.
+var webDriverAgentAvailable atomic.Bool
+
+// WebDriverAgentAvailable reports whether the provider can install and run
+// WebDriverAgent on its iOS devices.
+func WebDriverAgentAvailable() bool {
+	return webDriverAgentAvailable.Load()
+}
+
+// SetupWebDriverAgentFile downloads the WebDriverAgent IPA from the hub when the
+// provider has one. A provider that requires WebDriverAgent (iOS devices with Appium
+// servers) fails without it. For any other provider it is optional: when none is
+// assigned the provider goes on without it, and only devices that cannot work
+// without WebDriverAgent fail their setup.
 func SetupWebDriverAgentFile() error {
 	ctx, cancel := context.WithTimeout(context.Background(), fileDownloadTimeout)
 	defer cancel()
-	// A provider now references a specific uploaded WebDriverAgent IPA by its
-	// file id. Download that one, but always write it under the fixed local
-	// name the install step expects. Fall back to the legacy fixed-filename
-	// lookup for providers configured before the per-provider selection existed.
+
+	var downloadErr error
 	if ProviderConfig.WebDriverAgentIPA != "" {
-		return hubclient.Default.DownloadFileByID(ctx, ProviderConfig.WebDriverAgentIPA, ProviderConfig.ProviderFolder, "WebDriverAgent.ipa")
+		// A provider references a specific uploaded WebDriverAgent IPA by its file id.
+		// Download that one, but always write it under the fixed local name the install
+		// step expects. An assigned IPA that cannot be downloaded is always an error.
+		downloadErr = hubclient.Default.DownloadFileByID(ctx, ProviderConfig.WebDriverAgentIPA, ProviderConfig.ProviderFolder, "WebDriverAgent.ipa")
+		if downloadErr != nil {
+			return downloadErr
+		}
+	} else {
+		// Fall back to the legacy fixed-filename lookup for providers configured before
+		// the per-provider selection existed
+		downloadErr = hubclient.Default.DownloadFileByName(ctx, "WebDriverAgent.ipa", ProviderConfig.ProviderFolder)
 	}
-	return hubclient.Default.DownloadFileByName(ctx, "WebDriverAgent.ipa", ProviderConfig.ProviderFolder)
+
+	if ProviderConfig.RequiresWebDriverAgent() {
+		if downloadErr != nil {
+			return downloadErr
+		}
+		if ProviderConfig.WdaBundleID == "" {
+			return fmt.Errorf("the provider has no WebDriverAgent bundle ID configured")
+		}
+	}
+
+	webDriverAgentAvailable.Store(downloadErr == nil && ProviderConfig.WdaBundleID != "")
+	return nil
 }

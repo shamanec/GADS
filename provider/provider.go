@@ -168,6 +168,9 @@ func StartProvider(flags *pflag.FlagSet, resourceFiles embed.FS) {
 		if err != nil {
 			log.Fatalf("Could not provide WebDriverAgent.ipa file from the hub - %s", err)
 		}
+		if !config.WebDriverAgentAvailable() {
+			logger.ProviderLogger.LogWarn("provider_setup", "No WebDriverAgent IPA and bundle ID are assigned to the provider - iOS 18+ devices are controlled without WebDriverAgent, devices below iOS 18 will fail their setup")
+		}
 	}
 
 	if config.ProviderConfig.ProvideIOS {
