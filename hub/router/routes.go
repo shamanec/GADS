@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,6 +48,16 @@ const (
 	maxLockTTLMinutes            = 360
 	deviceInUsePingInterval      = 5 * time.Second
 	deviceInUseInactivityTimeout = 30 * time.Minute
+	// Providers report their devices every second. A control session ends after this
+	// much silence - the same limit after which the devices list shows a device as
+	// unavailable - so a single late update does not kick the user out
+	deviceInUseProviderSilenceLimit = 3 * time.Second
+	// How often a control session checks that its device is still there
+	deviceInUseDeviceCheckInterval = time.Second
+	// Close codes of the in-use websocket, the device control page shows a message for each
+	deviceInUseCloseCodeReleased   = 4000
+	deviceInUseCloseCodeExpired    = 4001
+	deviceInUseCloseCodeDeviceLost = 4002
 )
 
 func normalizeLockTTLMinutes(ttl int) int {
@@ -61,6 +72,25 @@ func normalizeLockTTLMinutes(ttl int) int {
 
 func isDeviceInUseSessionExpired(lastActionTS int64, now time.Time) bool {
 	return (now.UnixMilli() - lastActionTS) > deviceInUseInactivityTimeout.Milliseconds()
+}
+
+// endDeviceInUseConnection ends an in-use websocket from the hub side with a close code
+// the device control page shows a message for.
+//
+// After the close frame the write side of the connection is shut. Without that the
+// session's read loop answers the browser's closing reply with a second close frame,
+// which browsers treat as a protocol error - they report code 1006 instead of ours and
+// the user never sees why the session ended. The read side stays open so the browser's
+// reply still ends the read loop, which then closes the connection completely.
+func endDeviceInUseConnection(conn net.Conn, closeCode int, reason string) {
+	ws.WriteFrame(conn, ws.NewCloseFrame(ws.NewCloseFrameBody(ws.StatusCode(closeCode), reason))) //nolint:errcheck
+
+	if writeCloser, ok := conn.(interface{ CloseWrite() error }); ok {
+		writeCloser.CloseWrite() //nolint:errcheck
+		return
+	}
+	// A connection that cannot be half closed is closed entirely
+	conn.Close()
 }
 
 // HealthCheck godoc
@@ -498,6 +528,13 @@ func DeviceInUseWS(c *gin.Context) {
 	username = claims.Username
 	userTenant = claims.Tenant
 
+	runDeviceInUseSession(c, udid, username, userTenant, claims.SessionID)
+}
+
+// runDeviceInUseSession holds a device for an already authenticated user for as long as
+// their in-use websocket stays open. It ends the session - and with it the UI lock - when
+// the user goes away, stays inactive for too long, or the device is lost.
+func runDeviceInUseSession(c *gin.Context, udid, username, userTenant, authSessionID string) {
 	// Verify if the device is already in use by another user
 	device, exists := devices.HubDeviceStore.Get(udid)
 	if !exists {
@@ -563,17 +600,35 @@ func DeviceInUseWS(c *gin.Context) {
 	go func() {
 		ticker := time.NewTicker(deviceInUsePingInterval)
 		defer ticker.Stop()
+		// The device is checked more often than the client is pinged, so a lost
+		// device ends the session within about a second of being noticed
+		deviceCheckTicker := time.NewTicker(deviceInUseDeviceCheckInterval)
+		defer deviceCheckTicker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-deviceCheckTicker.C:
+				device.Mu.RLock()
+				deviceLost := device.IsLostForControl(time.Now(), deviceInUseProviderSilenceLimit)
+				device.Mu.RUnlock()
+
+				// The device was unplugged, went into a reset, or its provider stopped
+				// reporting - there is nothing left to control, so end the session
+				// instead of leaving the user on a frozen screen holding the lock
+				if deviceLost {
+					slog.Info(fmt.Sprintf("Ending the control session of `%s` on device `%s` - the device is disconnected or its provider stopped reporting", username, udid))
+					endDeviceInUseConnection(conn, deviceInUseCloseCodeDeviceLost, "device unavailable")
+					cancel()
+					return
+				}
 			case <-ticker.C:
 				device.Mu.RLock()
 				lastActionTS := device.LastActionTS
 				device.Mu.RUnlock()
 
 				if isDeviceInUseSessionExpired(lastActionTS, time.Now()) {
-					ws.WriteFrame(conn, ws.NewCloseFrame(ws.NewCloseFrameBody(ws.StatusCode(4001), "session expired"))) //nolint:errcheck
+					endDeviceInUseConnection(conn, deviceInUseCloseCodeExpired, "session expired")
 					cancel()
 					return
 				}
@@ -600,7 +655,7 @@ func DeviceInUseWS(c *gin.Context) {
 		// user's session could go idle while they sit on the device control page,
 		// which makes no requests of its own. The 30 minute inactivity check
 		// above still ends a session nobody is actually working in
-		auth.TouchSession(claims.SessionID) //nolint:errcheck — the session going away just means the next request gets a 401
+		auth.TouchSession(authSessionID) //nolint:errcheck — the session going away just means the next request gets a 401
 	}
 }
 
@@ -1366,7 +1421,7 @@ func ReleaseDevice(c *gin.Context) {
 
 	// Kick any active remote-control session.
 	if releaseDevice.InUseWSConnection != nil {
-		ws.WriteFrame(releaseDevice.InUseWSConnection, ws.NewCloseFrame(ws.NewCloseFrameBody(ws.StatusCode(4000), "device released"))) //nolint:errcheck
+		endDeviceInUseConnection(releaseDevice.InUseWSConnection, deviceInUseCloseCodeReleased, "device released")
 	}
 
 	// Fully reset any (possibly stuck) automation session so the device becomes
@@ -1426,7 +1481,7 @@ func LockDevice(c *gin.Context) {
 		}
 		// Admin takeover: kick the current holder out via close frame if UI session
 		if device.InUseWSConnection != nil {
-			ws.WriteFrame(device.InUseWSConnection, ws.NewCloseFrame(ws.NewCloseFrameBody(ws.StatusCode(4000), "released by admin"))) //nolint:errcheck
+			endDeviceInUseConnection(device.InUseWSConnection, deviceInUseCloseCodeReleased, "released by admin")
 		}
 		device.ReleaseLock()
 	}
@@ -1486,7 +1541,7 @@ func UnlockDevice(c *gin.Context) {
 		}
 		// Admin kick-out via close frame if UI session
 		if device.InUseWSConnection != nil {
-			ws.WriteFrame(device.InUseWSConnection, ws.NewCloseFrame(ws.NewCloseFrameBody(ws.StatusCode(4000), "released by admin"))) //nolint:errcheck
+			endDeviceInUseConnection(device.InUseWSConnection, deviceInUseCloseCodeReleased, "released by admin")
 		}
 	}
 

@@ -131,6 +131,17 @@ func (d *LocalHubDevice) HasUISession() bool {
 	return d.InUseWSConnection != nil
 }
 
+// IsLostForControl reports whether a remote control session on the device cannot go on:
+// its provider reports it as disconnected or not live, or has not reported on it at all
+// for longer than providerSilenceLimit - which is what a stopped or crashed provider
+// looks like, as nothing tells the hub that a provider went away.
+func (d *LocalHubDevice) IsLostForControl(now time.Time, providerSilenceLimit time.Duration) bool {
+	if !d.Connected || d.ProviderState != "live" {
+		return true
+	}
+	return now.UnixMilli()-d.LastUpdatedTimestamp > providerSilenceLimit.Milliseconds()
+}
+
 // HasActiveLease reports whether an API-sourced lease is currently valid.
 func (d *LocalHubDevice) HasActiveLease() bool {
 	return d.LockSource == LockSourceAPI && d.LeaseExpiresAt > time.Now().UnixMilli()

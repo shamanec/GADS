@@ -340,3 +340,37 @@ func TestSetAndClearWSConnection(t *testing.T) {
 		t.Error("ClearWSConnection should not close the connection")
 	}
 }
+
+// --- IsLostForControl ---
+
+func TestIsLostForControl(t *testing.T) {
+	now := time.Now()
+	providerSilenceLimit := 10 * time.Second
+
+	testCases := []struct {
+		name          string
+		connected     bool
+		providerState string
+		lastUpdated   time.Time
+		expectedLost  bool
+	}{
+		{name: "live device reported just now", connected: true, providerState: "live", lastUpdated: now.Add(-time.Second), expectedLost: false},
+		{name: "live device within the silence limit", connected: true, providerState: "live", lastUpdated: now.Add(-9 * time.Second), expectedLost: false},
+		{name: "provider silent past the limit", connected: true, providerState: "live", lastUpdated: now.Add(-11 * time.Second), expectedLost: true},
+		{name: "device disconnected", connected: false, providerState: "live", lastUpdated: now, expectedLost: true},
+		{name: "device being set up again", connected: true, providerState: "preparing", lastUpdated: now, expectedLost: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			d := &LocalHubDevice{
+				Connected:            testCase.connected,
+				ProviderState:        testCase.providerState,
+				LastUpdatedTimestamp: testCase.lastUpdated.UnixMilli(),
+			}
+			if lost := d.IsLostForControl(now, providerSilenceLimit); lost != testCase.expectedLost {
+				t.Errorf("IsLostForControl = %v, expected %v", lost, testCase.expectedLost)
+			}
+		})
+	}
+}
