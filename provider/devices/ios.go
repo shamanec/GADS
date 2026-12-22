@@ -646,9 +646,10 @@ func (d *IOSDevice) pair() (pairErr error) {
 		}
 	}
 
-	// Skip when a pairing record already exists - re-pairing is unnecessary and
-	// go-ios Pair() can panic mid-flow depending on the device lockdown state.
-	if _, err := ios.ReadPairRecord(d.GetUDID()); err == nil {
+	// Skip when a pairing record already exists and the device still accepts it -
+	// re-pairing is unnecessary and go-ios Pair() can panic mid-flow depending on
+	// the device lockdown state.
+	if _, err := ios.ReadPairRecord(d.GetUDID()); err == nil && !d.dropPairRecordIfRejected() {
 		logger.ProviderLogger.LogInfof("ios_device_setup", "Device `%s` already paired, skipping pair flow", d.GetUDID())
 		return nil
 	}
