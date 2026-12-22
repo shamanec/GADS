@@ -609,9 +609,38 @@ func (d *IOSDevice) mountDeveloperImage() error {
 	return nil
 }
 
+// dropPairRecordIfRejected checks the pair record usbmuxd holds for the device
+// by opening a lockdown session. A record the device rejects is removed from
+// the pair cache and from usbmuxd, and true is returned so the caller pairs
+// again. Any other outcome keeps the record.
+func (d *IOSDevice) dropPairRecordIfRejected() bool {
+	udid := d.GetUDID()
+	err := validatePairRecord(d.GoIOSDeviceEntry)
+	if err == nil {
+		return false
+	}
+	if !errors.Is(err, errPairRecordRejected) {
+		logger.ProviderLogger.LogWarnf("ios_device_setup", "Could not verify pairing record for device `%s`, keeping it - %s", udid, err)
+		return false
+	}
+
+	logger.ProviderLogger.LogWarnf("ios_device_setup", "Device `%s` no longer accepts its pairing record, dropping it and pairing again - %s", udid, err)
+	if config.ProviderConfig.UseIOSPairCache {
+		if err := removeCachedPairRecord(udid); err != nil {
+			logger.ProviderLogger.LogWarnf("ios_device_setup", "Failed to remove cached pair record for device `%s` - %s", udid, err)
+		}
+	}
+	if err := deletePairRecordFromUsbmuxd(udid); err != nil {
+		logger.ProviderLogger.LogWarnf("ios_device_setup", "Failed to delete pair record of device `%s` from usbmuxd - %s", udid, err)
+	}
+	return true
+}
+
 func (d *IOSDevice) pair() (pairErr error) {
 	if config.ProviderConfig.UseIOSPairCache {
-		if err := restorePairRecordToUsbmuxd(d.GetUDID()); err == nil {
+		// A cached record the device has forgotten (wiped, trust reset) fails every
+		// lockdown call with InvalidHostID, so it is verified before pairing is skipped
+		if err := restorePairRecordToUsbmuxd(d.GetUDID()); err == nil && !d.dropPairRecordIfRejected() {
 			logger.ProviderLogger.LogInfof("ios_device_setup", "Restored cached pairing record for device `%s`, skipping pairing", d.GetUDID())
 			return nil
 		}

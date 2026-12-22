@@ -11,9 +11,11 @@ package devices
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	ios "github.com/danielpaulus/go-ios/ios"
 
@@ -101,6 +103,108 @@ func restorePairRecordToUsbmuxd(udid string) error {
 	muxResponse := ios.MuxResponsefromBytes(resp.Payload)
 	if !muxResponse.IsSuccessFull() {
 		return fmt.Errorf("restorePairRecordToUsbmuxd: usbmuxd rejected SavePairRecord - %+v", muxResponse)
+	}
+	return nil
+}
+
+// errPairRecordRejected marks a pair record the device no longer accepts.
+var errPairRecordRejected = errors.New("device rejected the pair record")
+
+// classifyLockdownSessionError tells a rejected pair record from any other
+// StartSession failure. go-ios returns the lockdown error as plain text, so
+// InvalidHostID - the device does not know this host - is matched by name.
+// Every other error (device unplugged mid-check, I/O) is returned as is:
+// dropping the record on those would cost the user a Trust dialog for nothing.
+func classifyLockdownSessionError(err error) error {
+	if err != nil && strings.Contains(err.Error(), "InvalidHostID") {
+		return fmt.Errorf("%w - %w", errPairRecordRejected, err)
+	}
+	return err
+}
+
+// validatePairRecord opens a lockdown session with the pair record usbmuxd
+// holds for the device. It returns errPairRecordRejected when the device
+// refuses the record.
+func validatePairRecord(device ios.DeviceEntry) error {
+	muxConn, err := ios.NewUsbMuxConnectionSimple()
+	if err != nil {
+		return fmt.Errorf("validatePairRecord: Failed to connect to usbmuxd - %w", err)
+	}
+	record, err := muxConn.ReadPair(device.Properties.SerialNumber)
+	if err != nil {
+		muxConn.Close()
+		return fmt.Errorf("validatePairRecord: Failed to read pair record - %w", err)
+	}
+	if record.HostID == "" {
+		muxConn.Close()
+		return fmt.Errorf("%w - the record has no HostID", errPairRecordRejected)
+	}
+	// ConnectLockdown and the lockdown connection reuse the usbmuxd socket.
+	lockdown, err := muxConn.ConnectLockdown(device.DeviceID)
+	if err != nil {
+		muxConn.Close()
+		return fmt.Errorf("validatePairRecord: Failed to connect to lockdown - %w", err)
+	}
+	if _, err := lockdown.StartSession(record); err != nil {
+		// No session to stop gracefully - just drop the connection
+		muxConn.Close()
+		return classifyLockdownSessionError(err)
+	}
+	lockdown.Close()
+	return nil
+}
+
+// deletePairRecord is the usbmuxd DeletePairRecord message - go-ios has no helper for it.
+type deletePairRecord struct {
+	BundleID            string
+	ClientVersionString string
+	MessageType         string
+	ProgName            string
+	LibUSBMuxVersion    uint32 `plist:"kLibUSBMuxVersion"`
+	PairRecordID        string
+}
+
+func newDeletePairRecord(udid string) deletePairRecord {
+	return deletePairRecord{
+		BundleID:            "gads.ios.control",
+		ClientVersionString: "gads-1.0.0",
+		MessageType:         "DeletePairRecord",
+		ProgName:            "gads",
+		LibUSBMuxVersion:    3,
+		PairRecordID:        udid,
+	}
+}
+
+// deletePairRecordFromUsbmuxd removes the pair record usbmuxd holds for the device.
+func deletePairRecordFromUsbmuxd(udid string) error {
+	muxConn, err := ios.NewUsbMuxConnectionSimple()
+	if err != nil {
+		return fmt.Errorf("deletePairRecordFromUsbmuxd: Failed to connect to usbmuxd - %w", err)
+	}
+	defer muxConn.Close()
+
+	if err := muxConn.Send(newDeletePairRecord(udid)); err != nil {
+		return fmt.Errorf("deletePairRecordFromUsbmuxd: Failed to send DeletePairRecord - %w", err)
+	}
+
+	resp, err := muxConn.ReadMessage()
+	if err != nil {
+		return fmt.Errorf("deletePairRecordFromUsbmuxd: Failed to read DeletePairRecord response - %w", err)
+	}
+
+	muxResponse := ios.MuxResponsefromBytes(resp.Payload)
+	if !muxResponse.IsSuccessFull() {
+		return fmt.Errorf("deletePairRecordFromUsbmuxd: usbmuxd rejected DeletePairRecord - %+v", muxResponse)
+	}
+	return nil
+}
+
+// removeCachedPairRecord deletes the cached pair record file of the device.
+// A missing file is not an error.
+func removeCachedPairRecord(udid string) error {
+	err := os.Remove(pairRecordCachePath(udid))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
