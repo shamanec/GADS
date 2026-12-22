@@ -300,6 +300,8 @@ type AppiumPluginConfiguration struct {
 	ProviderUrl       string `json:"providerUrl"`
 	UDID              string `json:"udid"`
 	HeartBeatInterval string `json:"heartbeatIntervalMs"`
+	// Capabilities the plugin sets on every session, whatever the client sends
+	LockedCapabilities map[string]any `json:"lockedCapabilities,omitempty"`
 }
 
 // ValidateDeviceUsageForOS validates that the device usage is compatible with the device OS
