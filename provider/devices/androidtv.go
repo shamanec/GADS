@@ -51,10 +51,11 @@ func (d *AndroidTvDevice) Setup() error {
 // AppiumCapabilities returns the Android TV-specific Appium server capabilities.
 func (d *AndroidTvDevice) AppiumCapabilities() models.AppiumServerCapabilities {
 	return models.AppiumServerCapabilities{
-		AutomationName: "UiAutomator2",
-		PlatformName:   "Android",
-		UDID:           d.GetUDID(),
-		DeviceName:     d.DBDevice.Name,
+		AutomationName:     "UiAutomator2",
+		PlatformName:       "Android",
+		UDID:               d.GetUDID(),
+		DeviceName:         d.DBDevice.Name,
+		SuppressKillServer: true,
 	}
 }
 
