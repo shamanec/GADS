@@ -39,3 +39,26 @@ func TestAppiumCapabilitiesSuppressKillServer(t *testing.T) {
 		})
 	}
 }
+
+func TestAppiumPluginConfigurationLockedCapabilities(t *testing.T) {
+	for name, tc := range map[string]struct {
+		device PlatformDevice
+		want   string
+	}{
+		"android": {&AndroidDevice{}, `"lockedCapabilities":{"appium:suppressKillServer":true}`},
+		"ios":     {&IOSDevice{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(appiumPluginConfiguration("udid", tc.device.AppiumCapabilities()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want != "" && !strings.Contains(string(raw), tc.want) {
+				t.Errorf("plugin config %s lacks %s", raw, tc.want)
+			}
+			if tc.want == "" && strings.Contains(string(raw), "lockedCapabilities") {
+				t.Errorf("plugin config %s must not lock capabilities", raw)
+			}
+		})
+	}
+}
