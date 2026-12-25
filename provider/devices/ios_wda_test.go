@@ -21,21 +21,28 @@ func TestNeedsWebDriverAgent(t *testing.T) {
 	tests := []struct {
 		name               string
 		setupAppiumServers bool
+		interactionMethod  string
+		wdaAvailable       bool
 		osVersion          *semver.Version
 		wantNeeded         bool
 	}{
-		{"Appium servers on iOS 18", true, semver.MustParse("18.0.0"), true},
-		{"Appium servers on iOS 26", true, semver.MustParse("26.1.0"), true},
-		{"Appium servers below iOS 18", true, semver.MustParse("17.6.1"), true},
-		{"no Appium servers on iOS 18", false, semver.MustParse("18.0.0"), false},
-		{"no Appium servers on iOS 26", false, semver.MustParse("26.1.0"), false},
-		{"no Appium servers below iOS 18", false, semver.MustParse("17.6.1"), true},
-		{"no Appium servers on iOS 16", false, semver.MustParse("16.7.0"), true},
-		{"no Appium servers with unknown version", false, nil, true},
+		{"Appium servers on iOS 18 with HID selected", true, models.InteractionMethodHID, true, semver.MustParse("18.0.0"), true},
+		{"Appium servers on iOS 26 with WDA selected", true, models.InteractionMethodWDA, true, semver.MustParse("26.1.0"), true},
+		{"Appium servers below iOS 18", true, models.InteractionMethodWDA, true, semver.MustParse("17.6.1"), true},
+		{"Appium servers without an assigned WDA", true, models.InteractionMethodHID, false, semver.MustParse("18.0.0"), true},
+		{"no Appium servers on iOS 18 with HID selected", false, models.InteractionMethodHID, true, semver.MustParse("18.0.0"), false},
+		{"no Appium servers on iOS 26 with HID selected and no WDA", false, models.InteractionMethodHID, false, semver.MustParse("26.1.0"), false},
+		{"no Appium servers on iOS 18 with WDA selected", false, models.InteractionMethodWDA, true, semver.MustParse("18.0.0"), true},
+		{"no Appium servers on iOS 18 with nothing selected", false, "", true, semver.MustParse("18.0.0"), true},
+		{"no Appium servers on iOS 18 with WDA selected but none assigned", false, models.InteractionMethodWDA, false, semver.MustParse("18.0.0"), false},
+		{"no Appium servers on iOS 18 with nothing selected and no WDA", false, "", false, semver.MustParse("18.0.0"), false},
+		{"no Appium servers below iOS 18 with HID selected", false, models.InteractionMethodHID, true, semver.MustParse("17.6.1"), true},
+		{"no Appium servers below iOS 18 without an assigned WDA", false, models.InteractionMethodWDA, false, semver.MustParse("16.7.0"), true},
+		{"no Appium servers with unknown version", false, models.InteractionMethodHID, false, nil, true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			needed := needsWebDriverAgent(test.setupAppiumServers, test.osVersion)
+			needed := needsWebDriverAgent(test.setupAppiumServers, test.interactionMethod, test.wdaAvailable, test.osVersion)
 			if needed != test.wantNeeded {
 				t.Fatalf("needsWebDriverAgent() = %v, want %v", needed, test.wantNeeded)
 			}

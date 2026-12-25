@@ -69,12 +69,14 @@ type DBDevice struct {
 
 // Remote control interaction methods for iOS devices
 const (
-	// InteractionMethodWDA sends remote control actions through WebDriverAgent
+	// InteractionMethodWDA sends remote control actions through WebDriverAgent.
+	// On a provider without Appium servers an iOS 18+ device falls back to HID
+	// when no WebDriverAgent is assigned to the provider.
 	InteractionMethodWDA = "wda"
 	// InteractionMethodHID sends remote control actions through the CoreDevice HID services.
 	// On a provider that sets up Appium servers WebDriverAgent still runs on the device
-	// because Appium needs it. On a provider without Appium servers iOS 18+ devices run
-	// without WebDriverAgent and always use HID, whatever is configured here.
+	// because Appium needs it. On a provider without Appium servers iOS 18+ devices
+	// configured for HID run without WebDriverAgent at all.
 	InteractionMethodHID = "hid"
 )
 

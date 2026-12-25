@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"GADS/common/models"
+	"GADS/provider/devices/ios/ax"
 	"GADS/provider/hid"
 	"GADS/provider/logger"
 
@@ -51,8 +52,9 @@ func hidControlUsable(interactionMethod string, osVersion *semver.Version, suppo
 }
 
 // UsesHIDControl reports whether remote control actions for this device go through
-// CoreDevice HID instead of WebDriverAgent. A device that runs without WebDriverAgent
-// has no other way, so there HID is used whatever interaction method is configured.
+// CoreDevice HID instead of WebDriverAgent. A device that runs without WebDriverAgent -
+// HID selected on a provider without Appium servers, or no WebDriverAgent to install -
+// has no other way of being controlled.
 func (d *IOSDevice) UsesHIDControl() bool {
 	if !d.UsesWebDriverAgent() {
 		return true
@@ -80,6 +82,11 @@ func (d *IOSDevice) NormalizeHIDCoordinates(x, y float64) (normalizedX, normaliz
 // stays on WebDriverAgent - otherwise nothing would tell the admin the setting was ignored.
 func (d *IOSDevice) logInteractionMethod() {
 	if !d.UsesWebDriverAgent() {
+		if d.DBDevice.InteractionMethod != models.InteractionMethodHID {
+			// WebDriverAgent was asked for but the provider has none to install
+			logger.ProviderLogger.LogWarnf("ios_device_setup", "Device `%s` is configured for WebDriverAgent remote control but will use CoreDevice HID - no WebDriverAgent IPA and bundle ID are assigned to the provider", d.GetUDID())
+			return
+		}
 		logger.ProviderLogger.LogInfof("ios_device_setup", "Device `%s` runs without WebDriverAgent and uses CoreDevice HID for remote control actions", d.GetUDID())
 		return
 	}
@@ -121,12 +128,34 @@ func (d *IOSDevice) pasteboardControllerLocked() *IOSPasteboardController {
 	return d.pasteboardController
 }
 
-// closeControllers closes the HID and pasteboard connections and drops the controllers.
-// They are bound to the go-ios device entry of the current setup run (and its tunnel),
-// so the next run has to create new ones.
+// AXReader returns the lazily created accessibility tree reader of the device.
+// Creating it is cheap and never touches the device - it connects on the first read.
+// Whether the device can be read at all is answered by AXTreeAvailable.
+func (d *IOSDevice) AXReader() *ax.Reader {
+	d.controllersMutex.Lock()
+	defer d.controllersMutex.Unlock()
+	if d.axReader == nil {
+		d.axReader = ax.NewReader(d.GoIOSDeviceEntry)
+	}
+	return d.axReader
+}
+
+// AXTreeAvailable reports whether the device offers its accessibility tree, which
+// devices do from iOS 26 once the tunnel is up and the developer disk image is mounted.
+func (d *IOSDevice) AXTreeAvailable() bool {
+	return ax.Available(d.GoIOSDeviceEntry)
+}
+
+// closeControllers closes the HID, pasteboard and accessibility connections and drops
+// the controllers. They are bound to the go-ios device entry of the current setup run
+// (and its tunnel), so the next run has to create new ones.
 func (d *IOSDevice) closeControllers() {
 	d.controllersMutex.Lock()
 	defer d.controllersMutex.Unlock()
+	if d.axReader != nil {
+		_ = d.axReader.Close()
+		d.axReader = nil
+	}
 	if d.hidController != nil {
 		_ = d.hidController.Close()
 		d.hidController = nil

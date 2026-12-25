@@ -22,3 +22,4 @@ docs/swagger.json
 docs/swagger.yaml
 # The hub data folder (default --data-dir)
 gads-data/
+iphone-cli*

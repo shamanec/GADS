@@ -20,21 +20,33 @@ import (
 )
 
 // needsWebDriverAgent reports whether an iOS device has to run WebDriverAgent.
-// Appium drives iOS only through WebDriverAgent, so a provider that sets up Appium
-// servers always needs it. Without Appium servers it is needed only below iOS 18,
-// where CoreDevice HID cannot replace it for remote control. An unknown iOS version
-// is treated as needing it.
-func needsWebDriverAgent(setupAppiumServers bool, osVersion *semver.Version) bool {
+//
+//   - Appium drives iOS only through WebDriverAgent, so a provider that sets up
+//     Appium servers always needs it.
+//   - Below iOS 18 CoreDevice HID cannot replace it for remote control. An unknown
+//     iOS version is treated the same way.
+//   - On iOS 18+ without Appium servers the remote control method of the device
+//     decides: HID runs without WebDriverAgent, WebDriverAgent (also the default when
+//     nothing is selected) runs it - but only when the provider has one to install.
+//     Without an assigned WebDriverAgent the device falls back to HID instead of
+//     failing its setup, so a provider without Appium servers never has to have one.
+func needsWebDriverAgent(setupAppiumServers bool, interactionMethod string, wdaAvailable bool, osVersion *semver.Version) bool {
 	if setupAppiumServers {
 		return true
 	}
-	return osVersion == nil || osVersion.Major() < hidMinimumIOSMajor
+	if osVersion == nil || osVersion.Major() < hidMinimumIOSMajor {
+		return true
+	}
+	if interactionMethod == models.InteractionMethodHID {
+		return false
+	}
+	return wdaAvailable
 }
 
 // UsesWebDriverAgent reports whether WebDriverAgent is installed and run on this device.
 // When it is not, remote control goes through CoreDevice HID and go-ios only.
 func (d *IOSDevice) UsesWebDriverAgent() bool {
-	return needsWebDriverAgent(config.ProviderConfig.SetupAppiumServers, d.SemVer)
+	return needsWebDriverAgent(config.ProviderConfig.SetupAppiumServers, d.DBDevice.InteractionMethod, config.WebDriverAgentAvailable(), d.SemVer)
 }
 
 // webDriverAgentSetupProblem returns why a device cannot be set up with the given

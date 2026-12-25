@@ -28,6 +28,7 @@ import (
 	"GADS/common/constants"
 	"GADS/common/models"
 	"GADS/provider/config"
+	"GADS/provider/devices/ios/ax"
 	"GADS/provider/logger"
 	"GADS/provider/providerutil"
 
@@ -60,6 +61,7 @@ type IOSDevice struct {
 	controllersMutex     sync.Mutex               // guards the lazy creation of the controllers below
 	hidController        *IOSHIDController        // CoreDevice HID remote control, created on first use
 	pasteboardController *IOSPasteboardController // CoreDevice pasteboard access, created on first use
+	axReader             *ax.Reader               // accessibility tree reader (iOS 26+), created on first use
 }
 
 // Port accessors for router access via type assertion.

@@ -65,6 +65,7 @@ func HandleRequests() *gin.Engine {
 	deviceGroup.POST("/swipe", DeviceSwipe)
 	deviceGroup.POST("/custom-action", DeviceExecuteCustomAction)
 	deviceGroup.GET("/appiumSource", DeviceAppiumSource)
+	deviceGroup.GET("/ax-tree", DeviceAXTree)
 	deviceGroup.POST("/typeText", DeviceTypeText)
 	deviceGroup.GET("/getClipboard", DeviceGetClipboard)
 	deviceGroup.Any("/appium/*proxyPath", AppiumReverseProxy)

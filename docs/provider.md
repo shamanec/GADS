@@ -239,10 +239,13 @@ After uploading the ipa, select it as `WebDriverAgent IPA` and fill in the `WDA 
 
 On a provider without Appium servers:
 
-- Devices on **iOS 18 or newer** never get WebDriverAgent installed or started, even when an ipa is assigned. Their remote control goes through [HID](#remote-control-over-hid---optional) and `go-ios` only.
+- Devices on **iOS 18 or newer** follow their `Remote control method`:
+  - `WebDriverAgent` (the default) - WebDriverAgent is installed and started and everything works as on a provider with Appium servers. When no ipa and bundle ID are assigned to the provider the device falls back to HID instead, with a warning in the provider log.
+  - `HID (iOS 18+)` - WebDriverAgent is not installed or started, even when an ipa is assigned. The remote control goes through [HID](#remote-control-over-hid---optional) and `go-ios` only.
+- Devices that run without WebDriverAgent:
   - They must use the `Broadcast Extension` [stream type](#prepare-broadcast-extension-for-webrtc-video---optional), because the MJPEG and FFmpeg WebRTC streams come from WebDriverAgent. Device setup fails with a message in the provider log when another stream type is selected.
   - The HID limitations apply: no pinch, no orientation change, and the orientation is always reported as portrait.
-- Devices **below iOS 18** still get WebDriverAgent installed and use it for the remote control and the video stream. When no ipa and bundle ID are assigned to the provider, their setup fails with a message in the provider log.
+- Devices **below iOS 18** always get WebDriverAgent installed and use it for the remote control and the video stream. When no ipa and bundle ID are assigned to the provider, their setup fails with a message in the provider log.
 - An assigned ipa is always downloaded by the provider on start.
 
 #### Prebuilt custom WebDriverAgent
@@ -355,9 +358,9 @@ If the automatic start fails you can start the broadcast manually and then re-pr
 
 By default the remote control actions of iOS devices go through WebDriverAgent. On iOS 18 and newer they can go through the CoreDevice HID services of the device instead, which inject real touch, keyboard and hardware button input.
 
-- Set `Remote control method` to `HID (iOS 18+)` for the device in the Admin panel - the change applies right away, no re-provisioning is needed
-- On a provider that sets up Appium servers WebDriverAgent is still installed and started on the device because Appium needs it, HID only replaces the remote control actions
-- On a provider without Appium servers iOS 18+ devices always use HID, whatever is selected here - see [When is WebDriverAgent needed](#when-is-webdriveragent-needed)
+- Set `Remote control method` to `HID (iOS 18+)` for the device in the Admin panel
+- On a provider that sets up Appium servers WebDriverAgent is still installed and started on the device because Appium needs it, HID only replaces the remote control actions. The change applies right away, no re-provisioning is needed
+- On a provider without Appium servers a device set to HID runs without WebDriverAgent at all, so changing the method there sets the device up again - see [When is WebDriverAgent needed](#when-is-webdriveragent-needed). A device set to `WebDriverAgent` on a provider that has none assigned uses HID as well
 - A device below iOS 18 that is configured for HID keeps using WebDriverAgent, the provider logs a warning about it during device setup
 
 What goes through HID:
