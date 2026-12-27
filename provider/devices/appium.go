@@ -77,12 +77,7 @@ func startAppium(d PlatformDevice, capabilities models.AppiumServerCapabilities)
 	appiumPort := d.GetAppiumPort()
 	capabilitiesJson, _ := json.Marshal(capabilities)
 
-	pluginConfig := models.AppiumPluginConfiguration{
-		ProviderUrl:       fmt.Sprintf("http://%s:%v", config.ProviderConfig.HostAddress, config.ProviderConfig.Port),
-		HeartBeatInterval: "2000",
-		UDID:              udid,
-	}
-	pluginConfigJson, _ := json.Marshal(pluginConfig)
+	pluginConfigJson, _ := json.Marshal(appiumPluginConfiguration(udid, capabilities))
 
 	cmd := exec.CommandContext(
 		d.GetContext(),
@@ -113,4 +108,18 @@ func startAppium(d PlatformDevice, capabilities models.AppiumServerCapabilities)
 
 		d.Reset("Appium command errored out or device was disconnected.")
 	}
+}
+
+// appiumPluginConfiguration returns the GADS Appium plugin config for a device's Appium server
+func appiumPluginConfiguration(udid string, capabilities models.AppiumServerCapabilities) models.AppiumPluginConfiguration {
+	pluginConfig := models.AppiumPluginConfiguration{
+		ProviderUrl:       fmt.Sprintf("http://%s:%v", config.ProviderConfig.HostAddress, config.ProviderConfig.Port),
+		HeartBeatInterval: "2000",
+		UDID:              udid,
+	}
+	// Clients must not turn it off: a restart of the shared adb server drops every Android device on the host
+	if capabilities.SuppressKillServer {
+		pluginConfig.LockedCapabilities = map[string]any{"appium:suppressKillServer": true}
+	}
+	return pluginConfig
 }

@@ -103,11 +103,24 @@ class GadsAppium extends BasePlugin {
      *
      * @param {Function} next   The next handler in the chain
      * @param {object} driver   The underlying driver instance
+     * @param {...object} capabilities  The session capabilities arguments (W3C ones are checked for locked capabilities)
      * @returns {object}        The session creation result
    */
-    async createSession(next, driver) {
+    async createSession(next, driver, ...capabilities) {
         // Make sure instance has access to the loaded config
         this.cfg = GadsAppium.cfg
+
+        // Appium parses the arguments after this handler, so changes reach the driver
+        const locked = GadsAppium.cfg?.lockedCapabilities
+        if (locked) {
+            const overridden = new Set()
+            for (const caps of capabilities) {
+                enforceLockedCapabilities(caps, locked).forEach((name) => overridden.add(name))
+            }
+            if (overridden.size) {
+                log.warn(`GADS removed client override of locked capabilities [${[...overridden]}] udid=${GadsAppium.cfg?.udid}`)
+            }
+        }
 
         const createSessionResult = await next()
 
@@ -211,6 +224,52 @@ class GadsAppium extends BasePlugin {
     static get metadata() {
         return { pluginName: NAME };
     }
+}
+
+/**
+ * Sets each locked capability in alwaysMatch of a W3C capabilities object and removes the client's
+ * own value of it from alwaysMatch, every firstMatch entry and their appium:options (there with or
+ * without the appium: prefix) - Appium would otherwise prefer the client's value over the server default.
+ *
+ * @param {object} caps     W3C capabilities ({alwaysMatch, firstMatch}), changed in place
+ * @param {object} locked   Locked capability names (with the appium: prefix) and their values
+ * @returns {string[]}      Names of locked capabilities the client sent with another value
+ */
+function enforceLockedCapabilities(caps, locked) {
+    if (!caps || typeof caps !== 'object' || !('alwaysMatch' in caps || 'firstMatch' in caps)) {
+        return []
+    }
+    const overridden = new Set()
+    const strip = (entry, inOptions = false) => {
+        if (!entry || typeof entry !== 'object') {
+            return
+        }
+        const options = entry['appium:options']
+        if (!inOptions && options && typeof options === 'object' && Object.keys(options).length) {
+            strip(options, true)
+            // An emptied appium:options in both alwaysMatch and firstMatch fails the capabilities merge
+            if (!Object.keys(options).length) delete entry['appium:options']
+        }
+        for (const [name, value] of Object.entries(locked)) {
+            for (const key of inOptions ? [name, name.replace(/^appium:/, '')] : [name]) {
+                if (key in entry) {
+                    if (entry[key] !== value) overridden.add(name.replace(/^appium:/, ''))
+                    delete entry[key]
+                }
+            }
+        }
+    }
+    if (caps.alwaysMatch === undefined) {
+        caps.alwaysMatch = {}
+    } else if (!caps.alwaysMatch || typeof caps.alwaysMatch !== 'object' || Array.isArray(caps.alwaysMatch)) {
+        return [] // invalid W3C capabilities, Appium rejects them
+    }
+    strip(caps.alwaysMatch)
+    for (const entry of Array.isArray(caps.firstMatch) ? caps.firstMatch : []) {
+        strip(entry)
+    }
+    Object.assign(caps.alwaysMatch, locked)
+    return [...overridden]
 }
 
 export { GadsAppium };

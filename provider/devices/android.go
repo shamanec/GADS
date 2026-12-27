@@ -318,10 +318,11 @@ func (d *AndroidDevice) setupAppiumIfNeeded() error {
 // AppiumCapabilities returns the Android-specific Appium server capabilities.
 func (d *AndroidDevice) AppiumCapabilities() models.AppiumServerCapabilities {
 	return models.AppiumServerCapabilities{
-		UDID:           d.GetSerial(),
-		AutomationName: "UiAutomator2",
-		PlatformName:   "Android",
-		DeviceName:     d.DBDevice.Name,
+		UDID:               d.GetSerial(),
+		AutomationName:     "UiAutomator2",
+		PlatformName:       "Android",
+		DeviceName:         d.DBDevice.Name,
+		SuppressKillServer: true,
 	}
 }
 

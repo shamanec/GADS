@@ -77,6 +77,8 @@ type AppiumServerCapabilities struct {
 	DeviceAddress          string `json:"appium:deviceAddress,omitempty"`
 	DeviceHost             string `json:"appium:deviceHost,omitempty"`
 	ChromeDriverExecutable string `json:"appium:chromedriverExecutable,omitempty"`
+	// Android: stops appium-adb from restarting the adb server shared by all devices on the host
+	SuppressKillServer bool `json:"appium:suppressKillServer,omitempty"`
 	// Roku-specific capabilities consumed
 	RokuHost       string `json:"appium:rokuHost,omitempty"`
 	RokuEcpPort    int    `json:"appium:rokuEcpPort,omitempty"`
