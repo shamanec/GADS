@@ -182,7 +182,7 @@ go build -tags ui .
 
 The hub stores its configuration, logs and uploaded files in a folder on disk (`--data-dir`, default `./gads-data`) - there is no database server to install. Providers store nothing, they get everything they need from the hub.
 
-Upgrading from a version that used MongoDB? Import your existing data once with `./GADS migrate-mongo` - see [Upgrading from a MongoDB based version](./docs/hub.md#upgrading-from-a-mongodb-based-version).
+Upgrading an existing installation? Follow the [Migration Guide](./docs/migration.md) - it lists the steps for each release, including the one-time import of a MongoDB based hub.
 
 #### ⚙️ Hub setup
 

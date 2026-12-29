@@ -44,19 +44,7 @@ If the hub has to keep running, copy the databases with SQLite itself instead of
 
 ### Upgrading from a MongoDB based version
 
-Older GADS versions stored the hub data in MongoDB. The hub no longer connects to MongoDB - import the existing data once:
-
-1. Stop the hub. Keep MongoDB running.
-2. Optionally check what will be imported: `./GADS migrate-mongo --mongo-db=localhost:27017 --data-dir=./gads-data --dry-run`
-3. Run the import: `./GADS migrate-mongo --mongo-db=localhost:27017 --data-dir=./gads-data`
-4. Start the hub with the same `--data-dir` and without the `--mongo-db` flag.
-
-The import copies the configuration (devices, providers and their secrets, users, workspaces, settings, client credentials, custom actions) and all uploaded files. JWT secret keys are not imported - the hub now signs its tokens with a key it generates at startup. Record and file ids are kept, so nothing has to be configured again. **Logs are not imported.**
-
-At the end the command prints how many records it found in MongoDB and how many it imported for each table, and fails if they differ. MongoDB is only read, never changed, so you can keep it as a backup until you are satisfied with the upgrade.
-
-- The import refuses to run when the data folder already holds data. `--force` replaces the configuration and files in the folder with the MongoDB data (existing logs are kept).
-- A hub started with the old `--mongo-db` flag and an empty data folder refuses to start and points to the import command, so an upgrade cannot silently start with no data.
+Older GADS versions stored the hub data in MongoDB. Import it once with `./GADS migrate-mongo` - see the [Migration Guide](./migration.md#hub---import-the-data-from-mongodb).
 
 ## UI development
 
