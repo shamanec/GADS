@@ -31,7 +31,6 @@ type Provider struct {
 	SupervisionPassword     string `json:"supervision_password" bson:"supervision_password"`
 	ProviderFolder          string `json:"-" bson:"-"`
 	LastUpdatedTimestamp    int64  `json:"last_updated" bson:"last_updated"`
-	UseGadsIosStream        bool   `json:"use_gads_ios_stream" bson:"use_gads_ios_stream"`
 	HubAddress              string `json:"hub_address" bson:"-"`
 	SetupAppiumServers      bool   `json:"setup_appium_servers" bson:"setup_appium_servers"`
 	TURNUsernameSuffix      string `json:"-" bson:"-"`
@@ -162,8 +161,7 @@ type TURNConfig struct {
 
 // RequiresWebDriverAgent reports whether the provider cannot work without a WebDriverAgent
 // IPA and bundle ID: it sets up iOS devices and runs Appium servers, and Appium drives
-// iOS only through WebDriverAgent. A provider without Appium servers needs WebDriverAgent
-// only for devices on the MJPEG stream type, so there it is optional.
+// iOS only through WebDriverAgent. A provider without Appium servers does not use it.
 func (p *Provider) RequiresWebDriverAgent() bool {
 	return p.ProvideIOS && p.SetupAppiumServers
 }

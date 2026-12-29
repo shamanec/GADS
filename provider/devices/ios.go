@@ -10,7 +10,6 @@
 package devices
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -46,15 +46,15 @@ import (
 // IOSDevice holds iOS-specific runtime state alongside the shared RuntimeState.
 type IOSDevice struct {
 	RuntimeState
-	WDAPort          string          // host port for WebDriverAgent server (device port 8100)
-	WDAStreamPort    string          // host port for WebDriverAgent MJPEG stream (device port 9100)
-	StreamPort       string          // host port for device video stream (device port 8765)
-	GadsAppPort      string          // host port for the GADS app HTTP server (device port 7777)
-	gadsAppMutex     sync.Mutex      // serializes file uploads through the GADS app, each one opens and closes the app
-	TunnelPort       string          // host port reserved for the go-ios userspace tunnel
-	GoIOSDeviceEntry ios.DeviceEntry // go-ios library device entry for USB communication
-	GoIOSTunnel      tunnel.Tunnel   // userspace tunnel to the device RemoteXPC services
-	WdaReadyChan     chan bool       // signals WebDriverAgent is up after start
+	WDAPort            string          // host port for WebDriverAgent server (device port 8100)
+	StreamPort         string          // host port for the broadcast H.264 stream (device port 8765)
+	BroadcastMJPEGPort string          // host port for the broadcast MJPEG stream (device port 7778)
+	GadsAppPort        string          // host port for the GADS app HTTP server (device port 7777)
+	gadsAppMutex       sync.Mutex      // serializes file uploads through the GADS app, each one opens and closes the app
+	TunnelPort         string          // host port reserved for the go-ios userspace tunnel
+	GoIOSDeviceEntry   ios.DeviceEntry // go-ios library device entry for USB communication
+	GoIOSTunnel        tunnel.Tunnel   // userspace tunnel to the device RemoteXPC services
+	WdaReadyChan       chan bool       // signals WebDriverAgent is up after start
 
 	controllersMutex     sync.Mutex               // guards the lazy creation of the controllers below
 	hidController        *IOSHIDController        // CoreDevice HID remote control, created on first use
@@ -63,9 +63,9 @@ type IOSDevice struct {
 }
 
 // Port accessors for router access via type assertion.
-func (d *IOSDevice) GetStreamPort() string    { return d.StreamPort }
-func (d *IOSDevice) GetWDAPort() string       { return d.WDAPort }
-func (d *IOSDevice) GetWDAStreamPort() string { return d.WDAStreamPort }
+func (d *IOSDevice) GetStreamPort() string         { return d.StreamPort }
+func (d *IOSDevice) GetWDAPort() string            { return d.WDAPort }
+func (d *IOSDevice) GetBroadcastMJPEGPort() string { return d.BroadcastMJPEGPort }
 
 // Setup runs the full iOS device provisioning sequence.
 func (d *IOSDevice) Setup() (retErr error) {
@@ -138,10 +138,9 @@ func (d *IOSDevice) Setup() (retErr error) {
 		}
 	}
 
-	if d.DBDevice.StreamType == models.IOSWebRTCBroadcastExtensionId {
-		if err := d.setupBroadcastStream(); err != nil {
-			return resetWithError(d, "set up the iOS broadcast stream", err)
-		}
+	// Both iOS stream types - WebRTC and MJPEG - come from the broadcast extension
+	if err := d.setupBroadcastStream(); err != nil {
+		return resetWithError(d, "set up the iOS broadcast stream", err)
 	}
 
 	if err := d.applyStreamConfig(); err != nil {
@@ -272,24 +271,16 @@ func (d *IOSDevice) setupTunnel() error {
 func (d *IOSDevice) allocateAndForwardPorts() error {
 	// Free ports still held from a previous run: Reset is a no-op once the device is already
 	// in `init` (e.g. reset concurrently mid-setup), so ports allocated later in that run stay held
-	providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.WDAStreamPort, &d.GadsAppPort)
+	providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.BroadcastMJPEGPort, &d.GadsAppPort)
 
-	// The WebDriverAgent server and MJPEG stream ports exist only on a device that runs it
+	// The WebDriverAgent server port exists only on a device that runs it
 	if d.UsesWebDriverAgent() {
 		wdaPort, err := providerutil.GetFreePort()
 		if err != nil {
 			return fmt.Errorf("could not allocate free WebDriverAgent port - %w", err)
 		}
 		d.WDAPort = wdaPort
-
-		wdaStreamPort, err := providerutil.GetFreePort()
-		if err != nil {
-			return fmt.Errorf("could not allocate free WebDriverAgent stream port - %w", err)
-		}
-		d.WDAStreamPort = wdaStreamPort
-
 		go d.goIosForward(d.WDAPort, "8100")
-		go d.goIosForward(d.WDAStreamPort, "9100")
 	}
 
 	streamPort, err := providerutil.GetFreePort()
@@ -298,6 +289,13 @@ func (d *IOSDevice) allocateAndForwardPorts() error {
 	}
 	d.StreamPort = streamPort
 	go d.goIosForward(d.StreamPort, gadsIOSBroadcastStreamDevicePort)
+
+	broadcastMJPEGPort, err := providerutil.GetFreePort()
+	if err != nil {
+		return fmt.Errorf("could not allocate free iOS MJPEG stream port - %w", err)
+	}
+	d.BroadcastMJPEGPort = broadcastMJPEGPort
+	go d.goIosForward(d.BroadcastMJPEGPort, gadsIOSBroadcastMJPEGDevicePort)
 
 	// The GADS app server is used to start the broadcast and to upload files
 	gadsAppPort, err := providerutil.GetFreePort()
@@ -337,9 +335,6 @@ func (d *IOSDevice) applyStreamConfig() error {
 	if err := d.ApplyStreamSettings(); err != nil {
 		return fmt.Errorf("could not apply device stream settings - %w", err)
 	}
-	if err := d.UpdateStreamSettingsOnDevice(); err != nil {
-		return fmt.Errorf("could not create WebDriverAgent session or update its stream settings - %w", err)
-	}
 	return nil
 }
 
@@ -358,7 +353,7 @@ func (d *IOSDevice) Reset(reason string) {
 		if d.GoIOSTunnel.Address != "" {
 			d.GoIOSTunnel.Close()
 		}
-		inUse := providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.WDAStreamPort, &d.GadsAppPort, &d.TunnelPort)
+		inUse := providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.BroadcastMJPEGPort, &d.GadsAppPort, &d.TunnelPort)
 		logger.ProviderLogger.LogInfof("provider", "Released host ports for device `%v`, %d ports still allocated on the provider", d.GetUDID(), inUse)
 	}
 }
@@ -395,31 +390,34 @@ func (d *IOSDevice) goIosForward(hostPort string, devicePort string) {
 	cl.Close()
 }
 
-// UpdateStreamSettingsOnDevice updates WebDriverAgent stream settings. They configure
-// the WebDriverAgent MJPEG stream, so there is nothing to update on a device without it.
+// UpdateStreamSettingsOnDevice has nothing to send to an iOS device: the broadcast
+// MJPEG stream takes its frame rate, quality and scale with each stream request, so
+// new settings apply from the next time the stream is opened.
 func (d *IOSDevice) UpdateStreamSettingsOnDevice() error {
-	if !d.UsesWebDriverAgent() {
-		return nil
-	}
-	mjpegSettings := models.WDAMjpegSettingsNew{
-		Framerate:         d.StreamTargetFPS,
-		ScreenshotQuality: d.StreamJpegQuality,
-		ScalingFactor:     d.StreamScalingFactor,
-	}
-	requestBody, err := json.Marshal(mjpegSettings)
-	if err != nil {
-		return err
-	}
-
-	var url = fmt.Sprintf("http://localhost:%v/gads-update-stream-settings", d.WDAPort)
-	response, err := http.Post(url, "application/json", bytes.NewBuffer(requestBody))
-	if err != nil {
-		return err
-	}
-	if response.StatusCode != 200 {
-		return fmt.Errorf("could not successfully update WDA stream settings, status code=%v", response.StatusCode)
-	}
 	return nil
+}
+
+// BroadcastMJPEGURL returns the URL of the broadcast MJPEG stream with the current
+// stream settings of the device. A setting that is not set is left out so the
+// broadcast extension uses its own default for it.
+func (d *IOSDevice) BroadcastMJPEGURL() string {
+	queryValues := url.Values{}
+	if d.StreamTargetFPS > 0 {
+		queryValues.Set("fps", strconv.Itoa(d.StreamTargetFPS))
+	}
+	if d.StreamJpegQuality > 0 {
+		queryValues.Set("quality", strconv.Itoa(d.StreamJpegQuality))
+	}
+	if d.StreamScalingFactor > 0 {
+		queryValues.Set("scale", strconv.Itoa(d.StreamScalingFactor))
+	}
+	streamURL := url.URL{
+		Scheme:   "http",
+		Host:     "localhost:" + d.BroadcastMJPEGPort,
+		Path:     "/screen",
+		RawQuery: queryValues.Encode(),
+	}
+	return streamURL.String()
 }
 
 // mountDeveloperImage mounts the personalized Developer Disk Image that the provider

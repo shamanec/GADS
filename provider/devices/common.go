@@ -106,8 +106,6 @@ func syncDevicesFromHub() {
 		if dbDevice.WorkspaceID != updatedDevice.WorkspaceID {
 			dbDevice.WorkspaceID = updatedDevice.WorkspaceID
 		}
-		// The stream type also decides whether an iOS device runs WebDriverAgent (it
-		// produces the MJPEG stream), so a change to it is applied by reprovisioning
 		if applySetupTimeConfig(dbDevice, updatedDevice) {
 			devicesToReset = append(devicesToReset, udid)
 		}

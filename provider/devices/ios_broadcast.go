@@ -23,13 +23,16 @@ import (
 )
 
 // The GADS iOS app (App Store) hosts the ReplayKit broadcast extension that serves
-// the H.264 stream. The provider does not install it - users install it beforehand.
+// the H.264 and the MJPEG streams. The provider does not install it - users install
+// it beforehand.
 const (
 	gadsIOSAppBundleID = "com.shamanec.gads"
 	// Device port of the HTTP server the app runs while it is in the foreground
 	gadsIOSAppDevicePort = "7777"
 	// Device port the broadcast extension serves the raw H.264 stream on
 	gadsIOSBroadcastStreamDevicePort = "8765"
+	// Device port the broadcast extension serves the MJPEG stream on, at `/screen`
+	gadsIOSBroadcastMJPEGDevicePort = "7778"
 	// Process name of the broadcast extension, used to lift its memory limit
 	gadsIOSBroadcastProcessName = "GADSBroadcast"
 )

@@ -12,24 +12,15 @@ package devices
 import (
 	"fmt"
 
-	"GADS/common/models"
 	"GADS/provider/config"
 	"GADS/provider/logger"
 )
 
-// needsWebDriverAgent reports whether an iOS device has to run WebDriverAgent. Remote
-// control always goes through CoreDevice HID, so only two things still need it:
-//
-//   - Appium drives iOS only through WebDriverAgent, so a provider that sets up
-//     Appium servers always needs it.
-//   - The MJPEG stream is produced by WebDriverAgent.
-func needsWebDriverAgent(setupAppiumServers bool, streamType models.StreamingType) bool {
-	return setupAppiumServers || streamType == models.MJPEGStreamTypeId
-}
-
 // UsesWebDriverAgent reports whether WebDriverAgent is installed and run on this device.
+// Remote control goes through CoreDevice HID and both stream types come from the
+// broadcast extension, so only Appium needs it - it drives iOS through WebDriverAgent.
 func (d *IOSDevice) UsesWebDriverAgent() bool {
-	return needsWebDriverAgent(config.ProviderConfig.SetupAppiumServers, d.DBDevice.StreamType)
+	return config.ProviderConfig.SetupAppiumServers
 }
 
 // webDriverAgentSetupProblem returns why a device cannot be set up with the given
@@ -37,7 +28,7 @@ func (d *IOSDevice) UsesWebDriverAgent() bool {
 // provider log as the device reset reason, so it says what to change.
 func webDriverAgentSetupProblem(needsWDA bool, wdaAvailable bool) string {
 	if needsWDA && !wdaAvailable {
-		return fmt.Sprintf("The device needs WebDriverAgent (the provider sets up Appium servers, or the device uses the `%s` stream type) but no WebDriverAgent IPA and bundle ID are assigned to the provider", models.MJPEGStreamTypeId.Description())
+		return "The provider sets up Appium servers, which drive iOS through WebDriverAgent, but no WebDriverAgent IPA and bundle ID are assigned to the provider"
 	}
 	return ""
 }

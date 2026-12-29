@@ -8,7 +8,7 @@
 - *I connected a new Android or iOS device and it is registered, but nothing happens with it, why?*
     - New devices are registered as `Disabled` so you can configure them first. Open the device in `Admin > Devices`, set it up and change `Device usage` - see [Devices administration](./hub.md#devices-administration)
 - *My provider does not set up Appium servers and my iOS device never finishes its setup, why?*
-    - Devices on the `MJPEG` stream type need a WebDriverAgent IPA and bundle ID assigned to the provider, because WebDriverAgent produces that stream. Devices on the `Broadcast Extension` stream type run without it. Devices below iOS 18 are not supported. The provider log has the exact reason - see [When is WebDriverAgent needed](./provider.md#when-is-webdriveragent-needed)
+    - WebDriverAgent is not used there - check that the `GADS` app is installed and its broadcast can start, see [Prepare the GADS app Broadcast Extension](./provider.md#prepare-the-gads-app-broadcast-extension). Devices below iOS 18 are not supported. The provider log has the exact reason
 - *I have connected device, it appears as live in UI but I cannot connect to it, why?*
     - Could be a number of things, make sure you run the provider with `--log-level=debug` and observe the provider logs
     - Observe the respective device `appium.log` file as well
@@ -28,7 +28,7 @@
     - You can also do the above through the UI - load the device, find the `GADS-stream` package in the installed apps and uninstall it. Go to `Admin > Providers Administration` and reset the device from the provider interface.
     - If above doesn't work - disconnect your device, tap on the `GADS-stream` app on it. If it asks for permissions - allow them and press the `Home` button on the device. Check in the notifications for something like `GADS-stream is recording the device screen`. Reconnect the device.
 - *I can load the devices in UI but video is choppy/lags behind, is there something I can do?*
-    - No, it is what it is. The Android stream was written by me and is as good as I was able to make it, don't think I can improve on streaming as well. For iOS we use the WebDriverAgent video stream so same applies there - we got what we got.
+    - No, it is what it is. The Android stream was written by me and is as good as I was able to make it, don't think I can improve on streaming as well. For iOS the stream comes from the Broadcast Extension of the GADS app - you can try lowering the frame rate, JPEG quality or scaling in the device stream settings for MJPEG, or use the WebRTC stream type.
 - *I can load the devices but interaction is slow/laggy, is there something I can do?*
     - No, it is what it is. GADS uses Appium under the hood for the interactions so we are as fast as it allows us to be.
 - *I can load the device but interaction does not work at all/session expired popup appears, why?*

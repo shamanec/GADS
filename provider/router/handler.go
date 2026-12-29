@@ -10,7 +10,6 @@
 package router
 
 import (
-	"GADS/provider/config"
 	"net/http/pprof"
 
 	"github.com/gin-contrib/cors"
@@ -74,13 +73,8 @@ func HandleRequests() *gin.Engine {
 	deviceGroup.GET("/android-stream", AndroidStreamProxy)
 	deviceGroup.GET("/android-stream-mjpeg", AndroidStreamMJPEG)
 	deviceGroup.POST("/update-stream-settings", UpdateDeviceStreamSettings)
-	if config.ProviderConfig.UseGadsIosStream {
-		deviceGroup.GET("/ios-stream", IosStreamProxyGADS)
-		deviceGroup.GET("/ios-stream-mjpeg", IOSStreamMJPEG)
-	} else {
-		deviceGroup.GET("/ios-stream", IosStreamProxyWDA)
-		deviceGroup.GET("/ios-stream-mjpeg", IOSStreamMJPEGWda)
-	}
+	deviceGroup.GET("/ios-stream", IOSStreamProxy)
+	deviceGroup.GET("/ios-stream-mjpeg", IOSStreamMJPEG)
 	deviceGroup.GET("/android-webrtc", AndroidWebRTCSocket)
 	deviceGroup.GET("/ios-webrtc-broadcast", IOSBroadcastWebRTCSocket)
 	deviceGroup.POST("/uninstallApp", UninstallApp)

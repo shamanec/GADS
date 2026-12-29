@@ -224,9 +224,8 @@ Example installation command for Ubuntu - `sudo apt install usbmuxd`.
 
 You need to prepare and upload a signed `WebDriverAgent` ipa file from the hub UI in `Admin > Files`  
 GADS supports only WebDriverAgent from my [fork](https://github.com/shamanec/WebDriverAgent).  
-The fork has optimizations for the mjpeg video stream and additional endpoints for faster tap/swipe interactions that are not available in the mainstream repo.  
-Additionally those endpoints require different coordinates for interaction from mainstream WDA which forces separate handling for the remote control which is too much work.  
-Fork is kept up to date with latest mainstream.
+Fork is kept up to date with latest mainstream.  
+WebDriverAgent is only used by Appium - see [When is WebDriverAgent needed](#when-is-webdriveragent-needed).
 
 #### When is WebDriverAgent needed
 
@@ -235,13 +234,13 @@ After uploading the ipa, select it as `WebDriverAgent IPA` and fill in the `WDA 
 | Provider | WebDriverAgent IPA and bundle ID |
 |---|---|
 | Provides iOS devices and sets up Appium servers | Mandatory - the hub does not save the provider without them. Appium drives iOS through WebDriverAgent, so it is installed and run on every iOS device |
-| Provides iOS devices without Appium servers | Optional |
+| Provides iOS devices without Appium servers | Not used |
 
-The remote control of iOS devices always goes through [HID](#remote-control-over-hid), never through WebDriverAgent. On a provider without Appium servers:
+WebDriverAgent is only there for Appium. The remote control of iOS devices goes through [HID](#remote-control-over-hid) and both stream types come from the [Broadcast Extension](#prepare-the-gads-app-broadcast-extension) of the `GADS` app. On a provider without Appium servers:
 
-- Devices on the `MJPEG` stream type get WebDriverAgent installed and started, because it produces that stream. When no ipa and bundle ID are assigned to the provider, their setup fails with a message in the provider log.
-- Devices on the `Broadcast Extension` [stream type](#prepare-broadcast-extension-for-webrtc-video---optional) run without WebDriverAgent, even when an ipa is assigned. Their orientation is always reported as portrait.
-- An assigned ipa is always downloaded by the provider on start.
+- Devices run without WebDriverAgent, even when an ipa is assigned.
+- The orientation of a device is always reported as portrait.
+- An assigned ipa is still downloaded by the provider on start.
 
 #### Prebuilt custom WebDriverAgent
 
@@ -331,17 +330,22 @@ This is an optional but a preferable step - it can make devices setup more auton
 **NB** Provider will fall back to manual pairing if something is wrong with the supervision profile, provided password or supervised pairing.  
 **NB** You can skip supervising the devices and you should trust manually on first pair attempt by the provider but if devices are supervised in advance setup can be more autonomous.
 
-#### Prepare Broadcast Extension for WebRTC video - optional
+#### Prepare the GADS app Broadcast Extension
 
-GADS supports iOS devices WebRTC video stream using the Broadcast Extension of the `GADS` iOS app to generate H264 frames from the device screen. The app is not installed by GADS - it has to be on the device beforehand.
+The video stream of iOS devices comes from the Broadcast Extension of the `GADS` iOS app, for both stream types:
+
+- `WebRTC - Broadcast Extension` - H264 frames sent to the browser over WebRTC
+- `MJPEG` - JPEG frames, with the frame rate, JPEG quality and scaling taken from the device stream settings. The extension serves up to 4 MJPEG viewers at a time
+
+The app is not installed by GADS - it has to be on the device beforehand.
 
 - Install the `GADS` app from the App Store on your iOS devices
 - Open the app once on each device and allow access to Photos
-- Set the device stream type to `WebRTC - Broadcast Extension` in the Admin panel
+- Pick the device stream type in the Admin panel
 
 When the device is provisioned the provider starts the broadcast automatically - it launches the app, brings up the system broadcast popup, taps `Start Broadcast`, waits for the stream and closes the app. The broadcast keeps running after the app is closed. If a broadcast is already running the provider just uses it.
 
-The broadcast stops when the device is locked, rebooted or receives a phone call - re-provision the device to start it again. For that reason the `Lock` and `Unlock` buttons are not shown in the remote control UI for devices using this stream type.
+The broadcast stops when the device is locked, rebooted or receives a phone call - re-provision the device to start it again. For that reason the `Lock` and `Unlock` buttons are not shown in the remote control UI for iOS devices.
 
 If the automatic start fails you can start the broadcast manually and then re-provision the device:
 

@@ -10,28 +10,38 @@
 package devices
 
 import (
+	"net/url"
 	"testing"
-
-	"GADS/common/models"
 )
 
-func TestNeedsWebDriverAgent(t *testing.T) {
+func TestBroadcastMJPEGURL(t *testing.T) {
 	tests := []struct {
-		name               string
-		setupAppiumServers bool
-		streamType         models.StreamingType
-		wantNeeded         bool
+		name          string
+		targetFPS     int
+		jpegQuality   int
+		scalingFactor int
+		wantQuery     url.Values
 	}{
-		{"Appium servers with the broadcast stream", true, models.IOSWebRTCBroadcastExtensionId, true},
-		{"Appium servers with the MJPEG stream", true, models.MJPEGStreamTypeId, true},
-		{"no Appium servers with the MJPEG stream", false, models.MJPEGStreamTypeId, true},
-		{"no Appium servers with the broadcast stream", false, models.IOSWebRTCBroadcastExtensionId, false},
+		{"all settings", 30, 60, 50, url.Values{"fps": {"30"}, "quality": {"60"}, "scale": {"50"}}},
+		{"unset settings are left to the extension", 0, 75, 0, url.Values{"quality": {"75"}}},
+		{"nothing set", 0, 0, 0, url.Values{}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			needed := needsWebDriverAgent(test.setupAppiumServers, test.streamType)
-			if needed != test.wantNeeded {
-				t.Fatalf("needsWebDriverAgent() = %v, want %v", needed, test.wantNeeded)
+			device := &IOSDevice{BroadcastMJPEGPort: "50123"}
+			device.StreamTargetFPS = test.targetFPS
+			device.StreamJpegQuality = test.jpegQuality
+			device.StreamScalingFactor = test.scalingFactor
+
+			streamURL, err := url.Parse(device.BroadcastMJPEGURL())
+			if err != nil {
+				t.Fatalf("BroadcastMJPEGURL() is not a valid URL - %s", err)
+			}
+			if streamURL.Host != "localhost:50123" || streamURL.Path != "/screen" {
+				t.Fatalf("BroadcastMJPEGURL() = %s, want localhost:50123/screen", streamURL)
+			}
+			if streamURL.Query().Encode() != test.wantQuery.Encode() {
+				t.Fatalf("query = %q, want %q", streamURL.Query().Encode(), test.wantQuery.Encode())
 			}
 		})
 	}

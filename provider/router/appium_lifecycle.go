@@ -108,6 +108,6 @@ func logAppiumFailure(d devices.PlatformDevice, responseStatus int) {
 	}
 	log.LogDebugf("appium_lifecycle", "Creation failed udid=%s session=%s response_status=%d appium_port=%s health_status=%d", d.GetUDID(), d.GetAppiumSessionID(), responseStatus, d.GetAppiumPort(), probe(d.GetAppiumPort()))
 	if ios, ok := d.(*devices.IOSDevice); ok {
-		log.LogDebugf("appium_lifecycle", "WDA diagnostic udid=%s port=%s mjpeg_port=%s health_status=%d", d.GetUDID(), ios.GetWDAPort(), ios.GetWDAStreamPort(), probe(ios.GetWDAPort()))
+		log.LogDebugf("appium_lifecycle", "WDA diagnostic udid=%s port=%s health_status=%d", d.GetUDID(), ios.GetWDAPort(), probe(ios.GetWDAPort()))
 	}
 }

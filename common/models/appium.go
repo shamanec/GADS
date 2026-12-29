@@ -43,7 +43,6 @@ type AppiumTypeText struct {
 
 type AppiumServerCapabilities struct {
 	UDID                   string `json:"appium:udid"`
-	WdaMjpegPort           string `json:"appium:mjpegServerPort,omitempty"`
 	ClearSystemFiles       string `json:"appium:clearSystemFiles,omitempty"`
 	WdaURL                 string `json:"appium:webDriverAgentUrl,omitempty"`
 	PreventWdaAttachments  string `json:"appium:preventWDAAttachments,omitempty"`
@@ -85,12 +84,6 @@ type AppiumTomlConfig struct {
 	Server AppiumTomlServer `toml:"server"`
 	Node   AppiumTomlNode   `toml:"node"`
 	Relay  AppiumTomlRelay  `toml:"relay"`
-}
-
-type WDAMjpegSettingsNew struct {
-	Framerate         int `json:"fps,omitempty"`
-	ScreenshotQuality int `json:"quality,omitempty"`
-	ScalingFactor     int `json:"scalingFactor,omitempty"`
 }
 
 type CommonCapabilities struct {
