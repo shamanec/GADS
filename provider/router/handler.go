@@ -63,6 +63,7 @@ func HandleRequests() *gin.Engine {
 	deviceGroup.GET("/displays", DeviceGetDisplays)
 	deviceGroup.POST("/display", DeviceSetActiveDisplay)
 	deviceGroup.POST("/swipe", DeviceSwipe)
+	deviceGroup.POST("/pinch", DevicePinch)
 	deviceGroup.POST("/custom-action", DeviceExecuteCustomAction)
 	deviceGroup.GET("/appiumSource", DeviceAppiumSource)
 	deviceGroup.GET("/ax-tree", DeviceAXTree)

@@ -75,6 +75,16 @@ func (u *Universal) SendTouchscreenFlags(state byte, x, y uint16, serviceID uint
 	return u.SendReport(serviceID, buildTouchscreenFlagsReportTS(state, x, y, timestamp48(), flags))
 }
 
+// SendMultitouch sends a single mainTouchscreen sample carrying several fingers.
+// Every finger that is down must be in each sample - see Contact.
+func (u *Universal) SendMultitouch(contacts []Contact, serviceID uint64) error {
+	report, err := buildMultitouchReportTS(contacts, timestamp48())
+	if err != nil {
+		return fmt.Errorf("SendMultitouch: %w", err)
+	}
+	return u.SendReport(serviceID, report)
+}
+
 // ResetGestureState tells dtuhidd to drop whatever in-flight gesture state it
 // is holding for a surface. Xcode's device hub sends one per surface at the end
 // of every interaction; without it the recognizers stay armed after the last

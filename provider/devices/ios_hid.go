@@ -67,15 +67,25 @@ func (d *IOSDevice) UsesHIDControl() bool {
 // space as the registered screen width and height, to the 0..65535 touch space the HID
 // touchscreen expects.
 func (d *IOSDevice) NormalizeHIDCoordinates(x, y float64) (normalizedX, normalizedY uint16, err error) {
-	screenWidth, err := strconv.Atoi(strings.TrimSpace(d.DBDevice.ScreenWidth))
+	screenWidth, screenHeight, err := d.HIDScreenSize()
+	if err != nil {
+		return 0, 0, err
+	}
+	return hid.Normalize(int(math.Round(x)), screenWidth), hid.Normalize(int(math.Round(y)), screenHeight), nil
+}
+
+// HIDScreenSize returns the registered screen width and height of the device, the
+// coordinate space HID touches are given in.
+func (d *IOSDevice) HIDScreenSize() (screenWidth, screenHeight int, err error) {
+	screenWidth, err = strconv.Atoi(strings.TrimSpace(d.DBDevice.ScreenWidth))
 	if err != nil || screenWidth <= 0 {
 		return 0, 0, fmt.Errorf("device `%s` has no valid screen width (%q) to place a HID touch with", d.GetUDID(), d.DBDevice.ScreenWidth)
 	}
-	screenHeight, err := strconv.Atoi(strings.TrimSpace(d.DBDevice.ScreenHeight))
+	screenHeight, err = strconv.Atoi(strings.TrimSpace(d.DBDevice.ScreenHeight))
 	if err != nil || screenHeight <= 0 {
 		return 0, 0, fmt.Errorf("device `%s` has no valid screen height (%q) to place a HID touch with", d.GetUDID(), d.DBDevice.ScreenHeight)
 	}
-	return hid.Normalize(int(math.Round(x)), screenWidth), hid.Normalize(int(math.Round(y)), screenHeight), nil
+	return screenWidth, screenHeight, nil
 }
 
 // logInteractionMethod reports, once per setup run, when a device configured for HID
@@ -265,6 +275,11 @@ func (c *IOSHIDController) DoubleTap(x, y uint16) error {
 // TouchAndHold presses and holds at the normalized coordinates for holdDuration.
 func (c *IOSHIDController) TouchAndHold(x, y uint16, holdDuration time.Duration) error {
 	return c.withSession(func(session *hid.Session) error { return session.TouchAndHold(x, y, holdDuration) })
+}
+
+// Pinch plays a planned two-finger pinch or rotation - see hid.PlanPinch.
+func (c *IOSHIDController) Pinch(plan *hid.PinchPlan) error {
+	return c.withSession(func(session *hid.Session) error { return session.Pinch(plan) })
 }
 
 // Swipe timing for the HID path

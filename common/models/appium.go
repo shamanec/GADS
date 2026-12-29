@@ -20,6 +20,21 @@ type ActionData struct {
 	Delay float64 `json:"delay,omitempty"`
 }
 
+// PinchData describes a two-finger gesture: a pinch, a rotation or both at once.
+type PinchData struct {
+	// The point both fingers stay centred on, in the screen coordinates the other
+	// actions use. The middle of the screen when left out.
+	X *float64 `json:"x,omitempty"`
+	Y *float64 `json:"y,omitempty"`
+	// End finger span over the start span, 0.25 to 4: above 1 spreads the fingers
+	// (zoom in), below 1 pinches them (zoom out). 1 when left out, for a pure rotation.
+	Scale *float64 `json:"scale,omitempty"`
+	// Degrees the fingers turn around the centre, -180 to 180, positive clockwise.
+	Rotation float64 `json:"rotation,omitempty"`
+	// How long the fingers move, in milliseconds. A default applies when left out.
+	Duration float64 `json:"duration,omitempty"`
+}
+
 type DeviceRotation struct {
 	Rotation string `json:"rotation"`
 }

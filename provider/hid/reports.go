@@ -2,6 +2,7 @@ package hid
 
 import (
 	"encoding/binary"
+	"fmt"
 	"time"
 )
 
@@ -119,6 +120,66 @@ func buildTouchscreenFlagsReportTS(state byte, x, y uint16, ts uint64, flags uin
 	binary.LittleEndian.PutUint16(r[53:], flags)
 	// r[55:58] reserved
 	return r
+}
+
+// The touchscreen report has room for several fingers at once: byte 1 says how many
+// contacts the report carries, byte 2 how many it can carry, and from byte 3 each
+// contact takes 5 bytes - a state byte, then x and y. The one-finger reports above are
+// the same layout with a single contact in the first slot.
+const (
+	touchscreenMaxContacts    = 5
+	touchscreenContactsOffset = 3
+	touchscreenContactSize    = 5
+	// contactTouchingBits are set in the state byte of a contact that is down. The low
+	// bits of the state byte are the identity of the finger.
+	contactTouchingBits byte = 0xC0
+)
+
+// Contact is one finger in a multi-finger touchscreen report.
+type Contact struct {
+	// Identity tells the fingers of a gesture apart, 0..4. A finger keeps its identity
+	// from the frame it goes down in to the frame that lifts it.
+	Identity byte
+	// Touching is false in the one frame that lifts the finger.
+	Touching bool
+	// X and Y are normalized 0..65535 across the display.
+	X, Y uint16
+}
+
+// buildMultitouchReportTS builds a mainTouchscreen report carrying several contacts.
+// Every finger that is down must be in each frame. To lift a finger it is included
+// once more with Touching false and the identity its active frames used.
+func buildMultitouchReportTS(contacts []Contact, ts uint64) ([]byte, error) {
+	if len(contacts) == 0 || len(contacts) > touchscreenMaxContacts {
+		return nil, fmt.Errorf("a touchscreen report carries 1 to %d contacts, got %d", touchscreenMaxContacts, len(contacts))
+	}
+	usedIdentities := [touchscreenMaxContacts]bool{}
+	for _, contact := range contacts {
+		if contact.Identity >= touchscreenMaxContacts {
+			return nil, fmt.Errorf("contact identity %d is out of range, the highest is %d", contact.Identity, touchscreenMaxContacts-1)
+		}
+		if usedIdentities[contact.Identity] {
+			return nil, fmt.Errorf("contact identity %d is used twice in one report", contact.Identity)
+		}
+		usedIdentities[contact.Identity] = true
+	}
+
+	// The single-contact builder writes the parts every touchscreen report shares:
+	// the constant block and the timestamp. Its contact is overwritten below.
+	r := buildTouchscreenFlagsReportTS(0, 0, 0, ts, 0)
+	r[1] = byte(len(contacts))
+	r[2] = touchscreenMaxContacts
+	for slot, contact := range contacts {
+		state := contact.Identity
+		if contact.Touching {
+			state |= contactTouchingBits
+		}
+		offset := touchscreenContactsOffset + slot*touchscreenContactSize
+		r[offset] = state
+		binary.LittleEndian.PutUint16(r[offset+1:], contact.X)
+		binary.LittleEndian.PutUint16(r[offset+3:], contact.Y)
+	}
+	return r, nil
 }
 
 // buildDigitizerReport builds a 19-byte gesture/pointer report (report ID 0x13)
