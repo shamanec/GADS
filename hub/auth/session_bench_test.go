@@ -80,7 +80,7 @@ func BenchmarkValidateJWT(b *testing.B) {
 	})
 	benchmarkSessions(b, 1)
 
-	token, err := GenerateJWT("bench-user", "user", "tenant1", []string{"user"})
+	token, err := GenerateJWT("bench-user", "user", []string{"user"})
 	if err != nil {
 		b.Fatal(err)
 	}

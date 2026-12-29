@@ -102,7 +102,7 @@ func (q *sessionQueue) Acquire(candidate gridCandidate, user gridUser, wait time
 	// a device freed a moment ago would go to the newcomer instead of the first
 	// waiter in line
 	if len(q.waiters) == 0 {
-		device, err := findAvailableDevice(candidate, user.AllowedWorkspaceIDs, user.UserID, user.Tenant)
+		device, err := findAvailableDevice(candidate, user.AllowedWorkspaceIDs, user.UserID)
 		if device != nil || isFailFastDeviceError(err) || wait <= 0 {
 			q.mu.Unlock()
 			return device, err, false
@@ -162,7 +162,7 @@ func (q *sessionQueue) dispatch() {
 		default:
 		}
 
-		device, err := findAvailableDevice(waiter.candidate, waiter.user.AllowedWorkspaceIDs, waiter.user.UserID, waiter.user.Tenant)
+		device, err := findAvailableDevice(waiter.candidate, waiter.user.AllowedWorkspaceIDs, waiter.user.UserID)
 		if device != nil {
 			waiter.deliver <- device
 			continue

@@ -22,7 +22,7 @@ var (
 	ErrAggregationFailed = errors.New("aggregation query failed")
 )
 
-const workspaceColumns = `id, name, description, tenant, is_default`
+const workspaceColumns = `id, name, description, is_default`
 
 // rowScanner is satisfied by both *sql.Row and *sql.Rows.
 type rowScanner interface {
@@ -31,7 +31,7 @@ type rowScanner interface {
 
 func scanWorkspace(row rowScanner) (models.Workspace, error) {
 	var workspace models.Workspace
-	err := row.Scan(&workspace.ID, &workspace.Name, &workspace.Description, &workspace.Tenant, &workspace.IsDefault)
+	err := row.Scan(&workspace.ID, &workspace.Name, &workspace.Description, &workspace.IsDefault)
 	return workspace, err
 }
 
@@ -68,9 +68,9 @@ func (s *Store) AddWorkspace(workspace *models.Workspace) error {
 		workspace.ID = NewID()
 	}
 	_, err := s.main.Exec(`
-		INSERT INTO workspaces (id, name, description, tenant, is_default, position)
-		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM workspaces))`,
-		workspace.ID, workspace.Name, workspace.Description, workspace.Tenant, boolToInt(workspace.IsDefault))
+		INSERT INTO workspaces (id, name, description, is_default, position)
+		VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM workspaces))`,
+		workspace.ID, workspace.Name, workspace.Description, boolToInt(workspace.IsDefault))
 	if err != nil {
 		return err
 	}
@@ -78,10 +78,10 @@ func (s *Store) AddWorkspace(workspace *models.Workspace) error {
 	return nil
 }
 
-// UpdateWorkspace changes the name, description and tenant of a workspace.
+// UpdateWorkspace changes the name and description of a workspace.
 func (s *Store) UpdateWorkspace(workspace *models.Workspace) error {
-	_, err := s.main.Exec(`UPDATE workspaces SET name = ?, description = ?, tenant = ? WHERE id = ?`,
-		workspace.Name, workspace.Description, workspace.Tenant, workspace.ID)
+	_, err := s.main.Exec(`UPDATE workspaces SET name = ?, description = ? WHERE id = ?`,
+		workspace.Name, workspace.Description, workspace.ID)
 	if err != nil {
 		return err
 	}
@@ -131,26 +131,18 @@ func (s *Store) GetDefaultWorkspace() (models.Workspace, error) {
 }
 
 // workspaceSearchFilter builds the WHERE clause shared by the paginated workspace
-// listings: a case-insensitive text search over name, description and tenant, and an
-// optional exact tenant match. Empty values do not filter.
-func workspaceSearchFilter(search, tenant string) (string, []any) {
-	whereClause := ` WHERE 1 = 1`
-	var args []any
-
-	if search != "" {
-		pattern := "%" + escapeLike(search) + "%"
-		whereClause += ` AND (name LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\' OR tenant LIKE ? ESCAPE '\')`
-		args = append(args, pattern, pattern, pattern)
+// listings: a case-insensitive text search over name and description. An empty
+// search does not filter.
+func workspaceSearchFilter(search string) (string, []any) {
+	if search == "" {
+		return "", nil
 	}
-	if tenant != "" {
-		whereClause += ` AND tenant = ?`
-		args = append(args, tenant)
-	}
-	return whereClause, args
+	pattern := "%" + escapeLike(search) + "%"
+	return ` WHERE (name LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\')`, []any{pattern, pattern}
 }
 
 func (s *Store) GetWorkspacesPaginated(page, limit int, search string) ([]models.Workspace, int64) {
-	whereClause, filterArgs := workspaceSearchFilter(search, "")
+	whereClause, filterArgs := workspaceSearchFilter(search)
 
 	var workspaceCount int64
 	err := s.main.QueryRow(`SELECT COUNT(*) FROM workspaces`+whereClause, filterArgs...).Scan(&workspaceCount)
@@ -190,12 +182,12 @@ func (s *Store) GetUserWorkspaces(username string) []models.Workspace {
 
 // GetWorkspacesWithDeviceCount returns a page of workspaces, each with the number of
 // devices assigned to it, and the total number of workspaces matching the filter.
-func (s *Store) GetWorkspacesWithDeviceCount(page, limit int, search, tenant string) ([]models.WorkspaceWithDeviceCount, int64, error) {
+func (s *Store) GetWorkspacesWithDeviceCount(page, limit int, search string) ([]models.WorkspaceWithDeviceCount, int64, error) {
 	if page < 1 || limit < 1 || limit > 1000 {
 		return nil, 0, ErrInvalidPagination
 	}
 
-	whereClause, filterArgs := workspaceSearchFilter(search, tenant)
+	whereClause, filterArgs := workspaceSearchFilter(search)
 
 	pageArgs := append(slices.Clone(filterArgs), limit, (page-1)*limit)
 	rows, err := s.main.Query(`
@@ -210,7 +202,7 @@ func (s *Store) GetWorkspacesWithDeviceCount(page, limit int, search, tenant str
 	workspaces := []models.WorkspaceWithDeviceCount{}
 	for rows.Next() {
 		var workspace models.WorkspaceWithDeviceCount
-		err := rows.Scan(&workspace.ID, &workspace.Name, &workspace.Description, &workspace.Tenant, &workspace.IsDefault, &workspace.DeviceCount)
+		err := rows.Scan(&workspace.ID, &workspace.Name, &workspace.Description, &workspace.IsDefault, &workspace.DeviceCount)
 		if err != nil {
 			return nil, 0, fmt.Errorf("%w: %v", ErrAggregationFailed, err)
 		}

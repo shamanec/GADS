@@ -54,12 +54,10 @@ var mainMigrations = []string{
 		id          TEXT PRIMARY KEY,
 		name        TEXT NOT NULL,
 		description TEXT NOT NULL DEFAULT '',
-		tenant      TEXT NOT NULL DEFAULT '',
 		is_default  INTEGER NOT NULL DEFAULT 0,
 		-- Insertion order, keeps listings stable
 		position    INTEGER NOT NULL
 	);
-	CREATE INDEX workspaces_tenant ON workspaces(tenant);
 
 	CREATE TABLE global_settings (
 		type         TEXT PRIMARY KEY,
@@ -87,26 +85,22 @@ var mainMigrations = []string{
 		-- SHA-256 of the secret, lets a credential be found by its secret alone
 		secret_lookup TEXT NOT NULL UNIQUE,
 		user_id       TEXT NOT NULL DEFAULT '',
-		tenant        TEXT NOT NULL DEFAULT '',
 		is_active     INTEGER NOT NULL DEFAULT 1,
 		data          TEXT NOT NULL
 	);
-	CREATE INDEX client_credentials_user   ON client_credentials(user_id, is_active);
-	CREATE INDEX client_credentials_tenant ON client_credentials(tenant, is_active);
+	CREATE INDEX client_credentials_user ON client_credentials(user_id, is_active);
 
 	CREATE TABLE custom_actions (
 		id         TEXT PRIMARY KEY,
-		tenant     TEXT NOT NULL DEFAULT '',
 		created_at INTEGER NOT NULL,
 		data       TEXT NOT NULL
 	);
-	CREATE INDEX custom_actions_tenant ON custom_actions(tenant, created_at);
+	CREATE INDEX custom_actions_created ON custom_actions(created_at);
 
 	CREATE TABLE user_favorite_actions (
 		username  TEXT NOT NULL,
-		tenant    TEXT NOT NULL DEFAULT '',
 		action_id TEXT NOT NULL,
-		PRIMARY KEY (username, tenant, action_id)
+		PRIMARY KEY (username, action_id)
 	);
 	CREATE INDEX user_favorite_actions_action ON user_favorite_actions(action_id);
 

@@ -47,7 +47,7 @@ func TestExpiredSessionWaitsForCleanup(t *testing.T) {
 	assert.Equal(t, "session-a", d.SessionID)
 	d.Mu.RUnlock()
 	for _, candidate := range []gridCandidate{{DeviceUDID: "cleanup-device"}, {PlatformName: "Android"}} {
-		found, err := findAvailableDevice(candidate, []string{"ws1"}, "test-user", "tenant1")
+		found, err := findAvailableDevice(candidate, []string{"ws1"}, "test-user")
 		assert.Error(t, err)
 		assert.Nil(t, found)
 	}
@@ -57,7 +57,7 @@ func TestExpiredSessionWaitsForCleanup(t *testing.T) {
 		defer d.Mu.RUnlock()
 		return d.IsAvailableForAutomation && d.SessionID == ""
 	}, 3*time.Second, time.Millisecond)
-	found, err := findAvailableDevice(gridCandidate{DeviceUDID: "cleanup-device"}, []string{"ws1"}, "test-user", "tenant1")
+	found, err := findAvailableDevice(gridCandidate{DeviceUDID: "cleanup-device"}, []string{"ws1"}, "test-user")
 	assert.NoError(t, err)
 	assert.Same(t, d, found)
 }

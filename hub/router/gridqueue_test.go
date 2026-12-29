@@ -88,7 +88,7 @@ func TestGridQueueFIFOOrder(t *testing.T) {
 	device, cleanup := newGridSessionDevice("queue-fifo-device", "", "fake-host")
 	defer cleanup()
 
-	user := gridUser{UserID: "test-user", Tenant: "tenant1", AllowedWorkspaceIDs: []string{"ws1"}}
+	user := gridUser{UserID: "test-user", AllowedWorkspaceIDs: []string{"ws1"}}
 	candidate := gridCandidate{DeviceUDID: "queue-fifo-device"}
 
 	// Enqueue two waiters for the same busy device, synchronizing on queue depth
@@ -121,7 +121,7 @@ func TestGridQueueTimeout(t *testing.T) {
 	_, cleanup := newGridSessionDevice("queue-timeout-device", "", "fake-host")
 	defer cleanup()
 
-	user := gridUser{UserID: "test-user", Tenant: "tenant1", AllowedWorkspaceIDs: []string{"ws1"}}
+	user := gridUser{UserID: "test-user", AllowedWorkspaceIDs: []string{"ws1"}}
 	candidate := gridCandidate{DeviceUDID: "queue-timeout-device"}
 
 	start := time.Now()
@@ -142,7 +142,7 @@ func TestGridQueueZeroWaitFailsImmediately(t *testing.T) {
 	_, cleanup := newGridSessionDevice("queue-zero-wait-device", "", "fake-host")
 	defer cleanup()
 
-	user := gridUser{UserID: "test-user", Tenant: "tenant1", AllowedWorkspaceIDs: []string{"ws1"}}
+	user := gridUser{UserID: "test-user", AllowedWorkspaceIDs: []string{"ws1"}}
 	candidate := gridCandidate{DeviceUDID: "queue-zero-wait-device"}
 
 	start := time.Now()
@@ -158,7 +158,7 @@ func TestGridQueueCancelledWaiterLeavesTheQueue(t *testing.T) {
 	device, cleanup := newGridSessionDevice("queue-cancel-device", "", "fake-host")
 	defer cleanup()
 
-	user := gridUser{UserID: "test-user", Tenant: "tenant1", AllowedWorkspaceIDs: []string{"ws1"}}
+	user := gridUser{UserID: "test-user", AllowedWorkspaceIDs: []string{"ws1"}}
 	candidate := gridCandidate{DeviceUDID: "queue-cancel-device"}
 
 	ctxDoneA := make(chan struct{})
@@ -185,8 +185,8 @@ func TestGridCreateSessionQueueTimeoutOverHTTP(t *testing.T) {
 	prevGridDB := gridDB
 	defer func() { gridDB = prevGridDB }()
 	gridDB = &fakeGridStore{
-		credential: models.ClientCredentials{UserID: "test-user", Tenant: "tenant1", IsActive: true},
-		workspaces: []models.Workspace{{ID: "ws1", Tenant: "tenant1"}},
+		credential: models.ClientCredentials{UserID: "test-user", IsActive: true},
+		workspaces: []models.Workspace{{ID: "ws1"}},
 	}
 
 	_, cleanup := newGridSessionDevice("queue-http-device", "", "fake-host")

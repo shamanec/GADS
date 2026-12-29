@@ -49,7 +49,6 @@ type JWTClaims struct {
 	Username string   `json:"username"`
 	Role     string   `json:"role"`
 	Scope    []string `json:"scope"`
-	Tenant   string   `json:"tenant"`
 	Origin   string   `json:"origin,omitempty"` // Added origin claim
 	// SessionID points at the session this token was issued for. The session is
 	// what decides whether the token still works - see session.go
@@ -120,25 +119,25 @@ func getDefaultSecretKey() ([]byte, error) {
 // GenerateJWT starts a user session and returns a token for it. The token stops
 // working as soon as that session is gone, so its own expiry is only a backstop
 // for the absolute session age
-func GenerateJWT(username, role, tenant string, scope []string, origin ...string) (string, error) {
+func GenerateJWT(username, role string, scope []string, origin ...string) (string, error) {
 	originValue := ""
 	if len(origin) > 0 && origin[0] != "" {
 		originValue = origin[0]
 	}
 
-	return generateSessionJWT(CreateSession(username, ""), role, tenant, scope, originValue)
+	return generateSessionJWT(CreateSession(username, ""), role, scope, originValue)
 }
 
 // GenerateClientCredentialsJWT starts a session for a machine client authenticated
 // through the OAuth2 client credentials flow and returns a token for it. Those
 // sessions have no absolute age limit - the client holds a secret and could
 // authenticate again at any time anyway
-func GenerateClientCredentialsJWT(clientID, username, role, tenant string, scope []string, origin string) (string, error) {
-	return generateSessionJWT(CreateSession(username, clientID), role, tenant, scope, origin)
+func GenerateClientCredentialsJWT(clientID, username, role string, scope []string, origin string) (string, error) {
+	return generateSessionJWT(CreateSession(username, clientID), role, scope, origin)
 }
 
 // generateSessionJWT signs a token bound to a session
-func generateSessionJWT(session *Session, role, tenant string, scope []string, origin string) (string, error) {
+func generateSessionJWT(session *Session, role string, scope []string, origin string) (string, error) {
 	claims := JWTClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   session.Username,
@@ -149,7 +148,6 @@ func generateSessionJWT(session *Session, role, tenant string, scope []string, o
 		Username:  session.Username,
 		Role:      role,
 		Scope:     scope,
-		Tenant:    tenant,
 		Origin:    origin,
 		SessionID: session.ID,
 	}
@@ -274,7 +272,6 @@ func ValidateJWT(tokenString string, origin ...string) (*JWTClaims, error) {
 
 	// Get the secret key from the origin to know which claim to use
 	var userIdentifierClaim string
-	var tenantIdentifierClaim string
 	store := GetSecretCache().store
 	if store != nil {
 		secretKey, err := store.GetSecretKeyByOrigin(usedOrigin)
@@ -282,13 +279,8 @@ func ValidateJWT(tokenString string, origin ...string) (*JWTClaims, error) {
 			// fallback to default
 			secretKey, _ = store.GetDefaultSecretKey()
 		}
-		if secretKey != nil {
-			if secretKey.UserIdentifierClaim != "" {
-				userIdentifierClaim = secretKey.UserIdentifierClaim
-			}
-			if secretKey.TenantIdentifierClaim != "" {
-				tenantIdentifierClaim = secretKey.TenantIdentifierClaim
-			}
+		if secretKey != nil && secretKey.UserIdentifierClaim != "" {
+			userIdentifierClaim = secretKey.UserIdentifierClaim
 		}
 	}
 
@@ -304,17 +296,6 @@ func ValidateJWT(tokenString string, origin ...string) (*JWTClaims, error) {
 			switch userIdentifierClaim {
 			case "sub":
 				claims.Username = claims.Subject
-			}
-		}
-	}
-
-	// Get the correct claim value for tenant (dynamic)
-	if tenantIdentifierClaim != "" && mapClaims != nil {
-		if val, ok := mapClaims[tenantIdentifierClaim]; ok {
-			if s, ok := val.(string); ok {
-				claims.Tenant = s
-			} else {
-				claims.Tenant = ""
 			}
 		}
 	}

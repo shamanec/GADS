@@ -66,7 +66,7 @@ func TestAuthMiddlewareAcceptsLiveSession(t *testing.T) {
 	withEmptySessions(t)
 	withTestSecretCache(t)
 
-	token, err := GenerateJWT("testuser", "user", "tenant1", []string{"user"})
+	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 
 	assert.Equal(t, http.StatusOK, authedRequest(t, token).Code)
@@ -77,7 +77,7 @@ func TestAuthMiddlewareKeepsSessionAliveWhileUsed(t *testing.T) {
 	withEmptySessions(t)
 	withTestSecretCache(t)
 
-	token, err := GenerateJWT("testuser", "user", "tenant1", []string{"user"})
+	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 	sessionID := sessionIDOf(t, token)
 
@@ -93,7 +93,7 @@ func TestAuthMiddlewareRejectsIdleSession(t *testing.T) {
 	withEmptySessions(t)
 	withTestSecretCache(t)
 
-	token, err := GenerateJWT("testuser", "user", "tenant1", []string{"user"})
+	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 	ageSession(t, sessionIDOf(t, token), time.Hour+time.Minute, time.Hour+time.Minute)
 
@@ -106,7 +106,7 @@ func TestAuthMiddlewareRejectsSessionPastAbsoluteAge(t *testing.T) {
 	withEmptySessions(t)
 	withTestSecretCache(t)
 
-	token, err := GenerateJWT("testuser", "user", "tenant1", []string{"user"})
+	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 	ageSession(t, sessionIDOf(t, token), 24*time.Hour+time.Minute, time.Minute)
 
@@ -118,7 +118,7 @@ func TestAuthMiddlewareRejectsTokenOfDeletedSession(t *testing.T) {
 	withEmptySessions(t)
 	withTestSecretCache(t)
 
-	token, err := GenerateJWT("testuser", "user", "tenant1", []string{"user"})
+	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 	assert.Equal(t, http.StatusOK, authedRequest(t, token).Code)
 
@@ -136,7 +136,7 @@ func TestAuthMiddlewareRejectsTokenWithoutSession(t *testing.T) {
 
 	// A hub-issued token from before this hub started, e.g. one that survived a
 	// restart in someone's browser
-	token, err := GenerateJWT("testuser", "user", "tenant1", []string{"user"})
+	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 	sessionsMu.Lock()
 	sessions = make(map[string]*Session)
@@ -150,7 +150,7 @@ func TestAuthMiddlewareKeepsClientCredentialsSessionPastAbsoluteAge(t *testing.T
 	withEmptySessions(t)
 	withTestSecretCache(t)
 
-	token, err := GenerateClientCredentialsJWT("gads_client_id", "testuser", "user", "tenant1", []string{"user"}, "")
+	token, err := GenerateClientCredentialsJWT("gads_client_id", "testuser", "user", []string{"user"}, "")
 	assert.NoError(t, err)
 	ageSession(t, sessionIDOf(t, token), 240*time.Hour, time.Minute)
 
@@ -181,7 +181,7 @@ func TestSessionTokenExpiryBacksTheAbsoluteAge(t *testing.T) {
 	withTestSecretCache(t)
 
 	// A user token cannot outlive the session cap even if the store is bypassed
-	userToken, err := GenerateJWT("testuser", "user", "tenant1", []string{"user"})
+	userToken, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 	userClaims, err := ValidateJWT(userToken)
 	assert.NoError(t, err)
@@ -191,7 +191,7 @@ func TestSessionTokenExpiryBacksTheAbsoluteAge(t *testing.T) {
 
 	// Sessions without an absolute age have nothing to put in `exp` - the
 	// session store is what ends them
-	clientToken, err := GenerateClientCredentialsJWT("gads_client_id", "testuser", "user", "tenant1", []string{"user"}, "")
+	clientToken, err := GenerateClientCredentialsJWT("gads_client_id", "testuser", "user", []string{"user"}, "")
 	assert.NoError(t, err)
 	clientClaims, err := ValidateJWT(clientToken)
 	assert.NoError(t, err)

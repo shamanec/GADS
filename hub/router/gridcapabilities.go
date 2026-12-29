@@ -53,7 +53,6 @@ type gridStore interface {
 	GetUser(username string) (models.User, error)
 	GetUserWorkspaces(username string) []models.Workspace
 	GetWorkspaces() ([]models.Workspace, error)
-	GetOrCreateDefaultTenant() (string, error)
 }
 
 var gridDB gridStore

@@ -145,9 +145,7 @@ func migrateV1Action(action *models.CustomAction) {
 }
 
 func GetCustomActions(c *gin.Context) {
-	tenant := c.GetString("tenant")
-
-	actions, err := db.GlobalStore.GetCustomActions(tenant)
+	actions, err := db.GlobalStore.GetCustomActions()
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to get custom actions: %s", err))
 		return
@@ -161,7 +159,6 @@ func GetCustomActions(c *gin.Context) {
 }
 
 func CreateCustomAction(c *gin.Context) {
-	tenant := c.GetString("tenant")
 	username := c.GetString("username")
 
 	var action models.CustomAction
@@ -175,7 +172,6 @@ func CreateCustomAction(c *gin.Context) {
 		return
 	}
 
-	action.Tenant = tenant
 	action.CreatedBy = username
 
 	if err := db.GlobalStore.CreateCustomAction(&action); err != nil {
@@ -187,7 +183,6 @@ func CreateCustomAction(c *gin.Context) {
 }
 
 func UpdateCustomAction(c *gin.Context) {
-	tenant := c.GetString("tenant")
 	id := c.Param("id")
 
 	var updates models.CustomAction
@@ -201,8 +196,7 @@ func UpdateCustomAction(c *gin.Context) {
 		return
 	}
 
-	updates.Tenant = tenant
-	if err := db.GlobalStore.UpdateCustomAction(id, tenant, &updates); err != nil {
+	if err := db.GlobalStore.UpdateCustomAction(id, &updates); err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			api.NotFound(c, "custom action not found")
 			return
@@ -211,15 +205,14 @@ func UpdateCustomAction(c *gin.Context) {
 		return
 	}
 
-	updated, _ := db.GlobalStore.GetCustomAction(id, tenant)
+	updated, _ := db.GlobalStore.GetCustomAction(id)
 	api.OK(c, "", updated)
 }
 
 func DeleteCustomAction(c *gin.Context) {
-	tenant := c.GetString("tenant")
 	id := c.Param("id")
 
-	if err := db.GlobalStore.DeleteCustomAction(id, tenant); err != nil {
+	if err := db.GlobalStore.DeleteCustomAction(id); err != nil {
 		api.NotFound(c, "custom action not found")
 		return
 	}
@@ -229,9 +222,8 @@ func DeleteCustomAction(c *gin.Context) {
 
 func GetUserFavorites(c *gin.Context) {
 	username := c.GetString("username")
-	tenant := c.GetString("tenant")
 
-	actions, err := db.GlobalStore.GetUserFavoriteActions(username, tenant)
+	actions, err := db.GlobalStore.GetUserFavoriteActions(username)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to fetch favorite actions: %s", err))
 		return
@@ -243,15 +235,14 @@ func GetUserFavorites(c *gin.Context) {
 func AddUserFavorite(c *gin.Context) {
 	actionID := c.Param("id")
 	username := c.GetString("username")
-	tenant := c.GetString("tenant")
 
-	_, err := db.GlobalStore.GetCustomAction(actionID, tenant)
+	_, err := db.GlobalStore.GetCustomAction(actionID)
 	if err != nil {
-		api.NotFound(c, "Action not found or access denied")
+		api.NotFound(c, "Action not found")
 		return
 	}
 
-	err = db.GlobalStore.AddUserFavoriteAction(username, tenant, actionID)
+	err = db.GlobalStore.AddUserFavoriteAction(username, actionID)
 	if err != nil {
 		if strings.Contains(err.Error(), "maximum") {
 			api.BadRequest(c, err.Error())
@@ -271,9 +262,8 @@ func AddUserFavorite(c *gin.Context) {
 func RemoveUserFavorite(c *gin.Context) {
 	actionID := c.Param("id")
 	username := c.GetString("username")
-	tenant := c.GetString("tenant")
 
-	err := db.GlobalStore.RemoveUserFavoriteAction(username, tenant, actionID)
+	err := db.GlobalStore.RemoveUserFavoriteAction(username, actionID)
 	if err != nil {
 		api.InternalError(c, fmt.Sprintf("Failed to remove favorite: %s", err))
 		return

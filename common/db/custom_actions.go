@@ -18,15 +18,15 @@ import (
 // A user can mark at most this many custom actions as favorites
 const maxFavoriteActionsPerUser = 5
 
-func (s *Store) GetCustomActions(tenant string) ([]models.CustomAction, error) {
+func (s *Store) GetCustomActions() ([]models.CustomAction, error) {
 	return queryRecords[models.CustomAction](s.main,
-		`SELECT data FROM custom_actions WHERE tenant = ? ORDER BY created_at, rowid`, tenant)
+		`SELECT data FROM custom_actions ORDER BY created_at, rowid`)
 }
 
-// GetCustomAction returns an action of the given tenant, or ErrNotFound.
-func (s *Store) GetCustomAction(id, tenant string) (models.CustomAction, error) {
+// GetCustomAction returns an action by ID, or ErrNotFound.
+func (s *Store) GetCustomAction(id string) (models.CustomAction, error) {
 	return queryRecord[models.CustomAction](s.main,
-		`SELECT data FROM custom_actions WHERE id = ? AND tenant = ?`, id, tenant)
+		`SELECT data FROM custom_actions WHERE id = ?`, id)
 }
 
 // CreateCustomAction stores a new action and sets its generated ID and timestamps on the passed value.
@@ -49,52 +49,47 @@ func (s *Store) insertCustomAction(action *models.CustomAction) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.main.Exec(`INSERT INTO custom_actions (id, tenant, created_at, data) VALUES (?, ?, ?, ?)`,
-		action.ID, action.Tenant, action.CreatedAt.UnixMilli(), encoded)
+	_, err = s.main.Exec(`INSERT INTO custom_actions (id, created_at, data) VALUES (?, ?, ?)`,
+		action.ID, action.CreatedAt.UnixMilli(), encoded)
 	return err
 }
 
 // UpdateCustomAction changes the name, description, type and parameters of an action.
-// It returns ErrNotFound when the tenant has no action with this ID.
-func (s *Store) UpdateCustomAction(id, tenant string, action *models.CustomAction) error {
+// It returns ErrNotFound when there is no action with this ID.
+func (s *Store) UpdateCustomAction(id string, action *models.CustomAction) error {
 	action.UpdatedAt = time.Now()
 	return modifyRecord(s.main,
-		`SELECT data FROM custom_actions WHERE id = ? AND tenant = ?`,
-		`UPDATE custom_actions SET data = ? WHERE id = ? AND tenant = ?`,
+		`SELECT data FROM custom_actions WHERE id = ?`,
+		`UPDATE custom_actions SET data = ? WHERE id = ?`,
 		func(storedAction *models.CustomAction) {
 			storedAction.Name = action.Name
 			storedAction.Description = action.Description
 			storedAction.ActionType = action.ActionType
 			storedAction.Parameters = action.Parameters
 			storedAction.UpdatedAt = action.UpdatedAt
-		}, id, tenant)
+		}, id)
 }
 
-// DeleteCustomAction removes an action of the given tenant together with the
-// favorites that point to it.
-func (s *Store) DeleteCustomAction(id, tenant string) error {
+// DeleteCustomAction removes an action together with the favorites that point to it.
+func (s *Store) DeleteCustomAction(id string) error {
 	transaction, err := s.main.Begin()
 	if err != nil {
 		return err
 	}
 	defer transaction.Rollback() //nolint:errcheck // a no-op after a successful commit
 
-	result, err := transaction.Exec(`DELETE FROM custom_actions WHERE id = ? AND tenant = ?`, id, tenant)
-	if err != nil {
+	if _, err := transaction.Exec(`DELETE FROM custom_actions WHERE id = ?`, id); err != nil {
 		return err
 	}
-	// Favorites are only cleaned up when the action really belonged to this tenant
-	if deletedCount, _ := result.RowsAffected(); deletedCount > 0 {
-		if _, err := transaction.Exec(`DELETE FROM user_favorite_actions WHERE action_id = ?`, id); err != nil {
-			return err
-		}
+	if _, err := transaction.Exec(`DELETE FROM user_favorite_actions WHERE action_id = ?`, id); err != nil {
+		return err
 	}
 	return transaction.Commit()
 }
 
-func (s *Store) GetUserFavoriteActionIDs(username, tenant string) ([]string, error) {
+func (s *Store) GetUserFavoriteActionIDs(username string) ([]string, error) {
 	rows, err := s.main.Query(
-		`SELECT action_id FROM user_favorite_actions WHERE username = ? AND tenant = ? ORDER BY rowid`, username, tenant)
+		`SELECT action_id FROM user_favorite_actions WHERE username = ? ORDER BY rowid`, username)
 	if err != nil {
 		return nil, err
 	}
@@ -112,18 +107,18 @@ func (s *Store) GetUserFavoriteActionIDs(username, tenant string) ([]string, err
 }
 
 // GetUserFavoriteActions returns the actions a user marked as favorites.
-func (s *Store) GetUserFavoriteActions(username, tenant string) ([]models.CustomAction, error) {
+func (s *Store) GetUserFavoriteActions(username string) ([]models.CustomAction, error) {
 	return queryRecords[models.CustomAction](s.main, `
 		SELECT custom_actions.data
 		FROM user_favorite_actions
 		JOIN custom_actions ON custom_actions.id = user_favorite_actions.action_id
-		WHERE user_favorite_actions.username = ? AND user_favorite_actions.tenant = ? AND custom_actions.tenant = ?
-		ORDER BY custom_actions.created_at, custom_actions.rowid`, username, tenant, tenant)
+		WHERE user_favorite_actions.username = ?
+		ORDER BY custom_actions.created_at, custom_actions.rowid`, username)
 }
 
 // AddUserFavoriteAction marks an action as a favorite of the user. It returns
 // ErrAlreadyExists when the action already is one.
-func (s *Store) AddUserFavoriteAction(username, tenant, actionID string) error {
+func (s *Store) AddUserFavoriteAction(username, actionID string) error {
 	// Counting and inserting in one transaction keeps two concurrent requests from
 	// both passing the limit check
 	transaction, err := s.main.Begin()
@@ -133,7 +128,7 @@ func (s *Store) AddUserFavoriteAction(username, tenant, actionID string) error {
 	defer transaction.Rollback() //nolint:errcheck // a no-op after a successful commit
 
 	var favoriteCount int
-	err = transaction.QueryRow(`SELECT COUNT(*) FROM user_favorite_actions WHERE username = ? AND tenant = ?`, username, tenant).Scan(&favoriteCount)
+	err = transaction.QueryRow(`SELECT COUNT(*) FROM user_favorite_actions WHERE username = ?`, username).Scan(&favoriteCount)
 	if err != nil {
 		return err
 	}
@@ -143,8 +138,8 @@ func (s *Store) AddUserFavoriteAction(username, tenant, actionID string) error {
 
 	var alreadyFavorite bool
 	err = transaction.QueryRow(
-		`SELECT EXISTS (SELECT 1 FROM user_favorite_actions WHERE username = ? AND tenant = ? AND action_id = ?)`,
-		username, tenant, actionID).Scan(&alreadyFavorite)
+		`SELECT EXISTS (SELECT 1 FROM user_favorite_actions WHERE username = ? AND action_id = ?)`,
+		username, actionID).Scan(&alreadyFavorite)
 	if err != nil {
 		return err
 	}
@@ -152,7 +147,7 @@ func (s *Store) AddUserFavoriteAction(username, tenant, actionID string) error {
 		return ErrAlreadyExists
 	}
 
-	_, err = transaction.Exec(`INSERT INTO user_favorite_actions (username, tenant, action_id) VALUES (?, ?, ?)`, username, tenant, actionID)
+	_, err = transaction.Exec(`INSERT INTO user_favorite_actions (username, action_id) VALUES (?, ?)`, username, actionID)
 	if err != nil {
 		return err
 	}
@@ -160,19 +155,19 @@ func (s *Store) AddUserFavoriteAction(username, tenant, actionID string) error {
 }
 
 // ImportUserFavoriteAction stores a favorite without applying the per-user limit.
-// Used when importing an existing installation.
-func (s *Store) ImportUserFavoriteAction(username, tenant, actionID string) error {
-	_, err := s.main.Exec(`INSERT OR IGNORE INTO user_favorite_actions (username, tenant, action_id) VALUES (?, ?, ?)`, username, tenant, actionID)
+// Used when importing an existing installation; duplicates are ignored.
+func (s *Store) ImportUserFavoriteAction(username, actionID string) error {
+	_, err := s.main.Exec(`INSERT OR IGNORE INTO user_favorite_actions (username, action_id) VALUES (?, ?)`, username, actionID)
 	return err
 }
 
-func (s *Store) RemoveUserFavoriteAction(username, tenant, actionID string) error {
-	_, err := s.main.Exec(`DELETE FROM user_favorite_actions WHERE username = ? AND tenant = ? AND action_id = ?`, username, tenant, actionID)
+func (s *Store) RemoveUserFavoriteAction(username, actionID string) error {
+	_, err := s.main.Exec(`DELETE FROM user_favorite_actions WHERE username = ? AND action_id = ?`, username, actionID)
 	return err
 }
 
-func (s *Store) CountUserFavoriteActions(username, tenant string) (int64, error) {
+func (s *Store) CountUserFavoriteActions(username string) (int64, error) {
 	var favoriteCount int64
-	err := s.main.QueryRow(`SELECT COUNT(*) FROM user_favorite_actions WHERE username = ? AND tenant = ?`, username, tenant).Scan(&favoriteCount)
+	err := s.main.QueryRow(`SELECT COUNT(*) FROM user_favorite_actions WHERE username = ?`, username).Scan(&favoriteCount)
 	return favoriteCount, err
 }

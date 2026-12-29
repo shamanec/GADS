@@ -79,15 +79,9 @@ func (s *Store) GetClientCredentialsByUser(userID string) ([]models.ClientCreden
 		`SELECT `+clientCredentialColumns+` FROM client_credentials WHERE user_id = ? AND is_active = 1 ORDER BY rowid`, userID)
 }
 
-// GetClientCredentialsByTenant retrieves all active client credentials for a specific tenant
-func (s *Store) GetClientCredentialsByTenant(tenant string) ([]models.ClientCredentials, error) {
-	return s.queryClientCredentials(
-		`SELECT `+clientCredentialColumns+` FROM client_credentials WHERE tenant = ? AND is_active = 1 ORDER BY rowid`, tenant)
-}
-
 // CreateClientCredential creates a new client credential with generated client_id and secret.
 // The returned credential carries the plain secret - the only time it is available.
-func (s *Store) CreateClientCredential(name, description, userID, tenant string) (models.ClientCredentials, error) {
+func (s *Store) CreateClientCredential(name, description, userID string) (models.ClientCredentials, error) {
 	clientID := clientcredentials.GenerateClientIDWithPrefix(getClientIDPrefix())
 	clientSecret, err := clientcredentials.GenerateClientSecret()
 	if err != nil {
@@ -108,7 +102,6 @@ func (s *Store) CreateClientCredential(name, description, userID, tenant string)
 		Name:         name,
 		Description:  description,
 		UserID:       userID,
-		Tenant:       tenant,
 		IsActive:     true,
 		CreatedAt:    now,
 		UpdatedAt:    now,
@@ -131,10 +124,10 @@ func (s *Store) ImportClientCredential(credential models.ClientCredentials) erro
 		return err
 	}
 	_, err = s.main.Exec(`
-		INSERT INTO client_credentials (client_id, id, client_secret, secret_lookup, user_id, tenant, is_active, data)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO client_credentials (client_id, id, client_secret, secret_lookup, user_id, is_active, data)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		credential.ClientID, credential.ID, credential.ClientSecret, credential.SecretLookup,
-		credential.UserID, credential.Tenant, boolToInt(credential.IsActive), encoded)
+		credential.UserID, boolToInt(credential.IsActive), encoded)
 	return err
 }
 

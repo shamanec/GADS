@@ -46,7 +46,7 @@ func TestDeviceInUseWSClosesWhenProviderGoesSilent(t *testing.T) {
 	router := gin.New()
 	// The session is started directly, past the token check of DeviceInUseWS
 	router.GET("/devices/control/:udid/in-use", func(c *gin.Context) {
-		runDeviceInUseSession(c, c.Param("udid"), "tester", "tenant", "")
+		runDeviceInUseSession(c, c.Param("udid"), "tester", "")
 	})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)

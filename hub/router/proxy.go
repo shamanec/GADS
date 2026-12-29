@@ -73,16 +73,14 @@ func DeviceProxyHandler(c *gin.Context) {
 	}
 
 	var username string
-	var tenant string
 
 	// If not a session creation or no credentials in capabilities, check for bearer token
 	if claims, err := auth.GetClaimsFromRequest(c); err == nil {
 		username = claims.Username
-		tenant = claims.Tenant
 	}
 
-	// Tenant-scope stored app installs before any device-state checks: only files
-	// from the caller's tenant can be installed (admins bypass).
+	// Check stored app installs before any device-state checks: non-admins may only
+	// install apps from the app library.
 	if c.Request.Method == http.MethodPost && strings.HasSuffix(path, "/installStoredApp") {
 		if err := authorizeStoredAppInstall(c); err != nil {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
@@ -98,7 +96,7 @@ func DeviceProxyHandler(c *gin.Context) {
 
 	device.Mu.RLock()
 	isAvailable := device.Available
-	isLockedByOther := device.IsLockedByOther(username, tenant)
+	isLockedByOther := device.IsLockedByOther(username)
 	device.Mu.RUnlock()
 
 	if isLockedByOther {
@@ -160,7 +158,7 @@ func DeviceProxyHandler(c *gin.Context) {
 }
 
 // authorizeStoredAppInstall inspects the installStoredApp body (restoring it for the proxy)
-// and verifies the referenced file belongs to the caller's tenant.
+// and verifies the caller may install the referenced file.
 func authorizeStoredAppInstall(c *gin.Context) error {
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -184,9 +182,9 @@ func authorizeStoredAppInstall(c *gin.Context) error {
 	if err != nil {
 		return fmt.Errorf("unauthorized")
 	}
-	// Files without a tenant association (legacy uploads) are admin-only, matching GetApps.
-	if claims.Role != "admin" && (file.Metadata.Tenant == "" || file.Metadata.Tenant != claims.Tenant) {
-		return fmt.Errorf("you can only install apps uploaded by your tenant")
+	// Other stored files (WebDriverAgent builds, supervision profiles) are admin-only
+	if claims.Role != "admin" && file.Metadata.Type != "app" {
+		return fmt.Errorf("you can only install apps from the app library")
 	}
 	return nil
 }

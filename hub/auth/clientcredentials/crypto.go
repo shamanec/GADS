@@ -33,7 +33,7 @@ func GenerateClientID() string {
 // 1. Environment-specific naming: Different environments (dev, staging, prod) can use
 //    distinct prefixes (e.g., "gads-dev", "gads-staging", "gads-prod") to clearly
 //    identify resources and prevent cross-environment conflicts.
-// 2. Multi-tenant scenarios: Organizations running multiple GADS instances can
+// 2. Multiple GADS instances: Organizations running multiple GADS instances can
 //    differentiate them using custom prefixes, making it easier to manage capabilities
 //    and client IDs across different teams or projects.
 // 3. Integration requirements: Some organizations may have existing naming conventions

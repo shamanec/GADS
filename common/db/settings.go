@@ -11,19 +11,15 @@ package db
 
 import (
 	"GADS/common/models"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
-	"fmt"
 	"time"
 )
 
 // Global settings are single records identified by their type.
 const (
-	settingsTypeStream        = "stream-settings"
-	settingsTypeTURN          = "turn-config"
-	settingsTypeMinio         = "minio-config"
-	settingsTypeDefaultTenant = "default-tenant"
+	settingsTypeStream = "stream-settings"
+	settingsTypeTURN   = "turn-config"
+	settingsTypeMinio  = "minio-config"
 )
 
 func getGlobalSetting[T any](s *Store, settingsType string) (T, error) {
@@ -104,34 +100,4 @@ func (s *Store) GetMinioConfig() (models.MinioConfig, error) {
 		return minioConfig, s.UpdateMinioConfig(minioConfig)
 	}
 	return minioConfig, err
-}
-
-// GetOrCreateDefaultTenant returns the default tenant string for GADS.
-// If it doesn't exist, generates a secure unique tenant and saves it.
-func (s *Store) GetOrCreateDefaultTenant() (string, error) {
-	tenant, err := getGlobalSetting[string](s, settingsTypeDefaultTenant)
-	if err == nil {
-		return tenant, nil
-	}
-	if !errors.Is(err, ErrNotFound) {
-		return "", fmt.Errorf("failed to get default tenant: %w", err)
-	}
-
-	// Generate secure tenant string (32 bytes = 256 bits of entropy)
-	tenantBytes := make([]byte, 32)
-	if _, err := rand.Read(tenantBytes); err != nil {
-		return "", fmt.Errorf("failed to generate tenant: %w", err)
-	}
-	tenant = base64.URLEncoding.EncodeToString(tenantBytes)
-
-	if err := s.SetDefaultTenant(tenant); err != nil {
-		return "", fmt.Errorf("failed to save default tenant: %w", err)
-	}
-	return tenant, nil
-}
-
-// SetDefaultTenant stores the default tenant. Used when importing an existing installation,
-// whose tenant must be kept because workspaces and credentials reference it.
-func (s *Store) SetDefaultTenant(tenant string) error {
-	return setGlobalSetting(s, settingsTypeDefaultTenant, tenant)
 }

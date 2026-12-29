@@ -127,7 +127,6 @@ func TestFindAvailableDeviceByUDIDEligibility(t *testing.T) {
 		{"provider without Appium servers", "is not enabled for automation", func(d *devices.LocalHubDevice) { d.AppiumEnabled = false }},
 		{"locked by another user", "not available", func(d *devices.LocalHubDevice) {
 			d.InUseBy = "other-user"
-			d.InUseByTenant = "tenant1"
 			d.InUseTS = time.Now().UnixMilli()
 		}},
 	}
@@ -142,7 +141,7 @@ func TestFindAvailableDeviceByUDIDEligibility(t *testing.T) {
 			device.IsAvailableForAutomation = true
 			tt.mutate(device)
 
-			found, err := findAvailableDevice(gridCandidate{DeviceUDID: udid}, []string{"ws1"}, "test-user", "tenant1")
+			found, err := findAvailableDevice(gridCandidate{DeviceUDID: udid}, []string{"ws1"}, "test-user")
 			assert.Nil(t, found)
 			if assert.Error(t, err) {
 				assert.Contains(t, err.Error(), tt.wantErrContains)
@@ -155,8 +154,8 @@ func TestFindAvailableDeviceByUDIDEligibility(t *testing.T) {
 		prevGridDB := gridDB
 		defer func() { gridDB = prevGridDB }()
 		gridDB = &fakeGridStore{
-			credential: models.ClientCredentials{UserID: "test-user", Tenant: "tenant1", IsActive: true},
-			workspaces: []models.Workspace{{ID: "ws1", Tenant: "tenant1"}},
+			credential: models.ClientCredentials{UserID: "test-user", IsActive: true},
+			workspaces: []models.Workspace{{ID: "ws1"}},
 		}
 
 		udid := "udid-control-usage-device"
@@ -190,7 +189,7 @@ func TestFindAvailableDeviceByUDIDEligibility(t *testing.T) {
 		device.IsAvailableForAutomation = true
 		device.AppiumEnabled = false
 
-		found, err := findAvailableDevice(gridCandidate{PlatformName: "Android"}, []string{"ws1"}, "test-user", "tenant1")
+		found, err := findAvailableDevice(gridCandidate{PlatformName: "Android"}, []string{"ws1"}, "test-user")
 		assert.Nil(t, found)
 		assert.Error(t, err)
 	})
@@ -203,7 +202,7 @@ func TestFindAvailableDeviceByUDIDEligibility(t *testing.T) {
 		device.IsRunningAutomation = false
 		device.IsAvailableForAutomation = true
 
-		found, err := findAvailableDevice(gridCandidate{DeviceUDID: udid}, []string{"ws1"}, "test-user", "tenant1")
+		found, err := findAvailableDevice(gridCandidate{DeviceUDID: udid}, []string{"ws1"}, "test-user")
 		assert.NoError(t, err)
 		if assert.NotNil(t, found) {
 			found.Mu.RLock()
@@ -436,8 +435,8 @@ func TestGridStatus(t *testing.T) {
 	prevGridDB := gridDB
 	defer func() { gridDB = prevGridDB }()
 	gridDB = &fakeGridStore{
-		credential: models.ClientCredentials{UserID: "status-user", Tenant: "tenant1", IsActive: true},
-		workspaces: []models.Workspace{{ID: "ws1", Tenant: "tenant1"}},
+		credential: models.ClientCredentials{UserID: "status-user", IsActive: true},
+		workspaces: []models.Workspace{{ID: "ws1"}},
 	}
 
 	// statusRequest hits /grid/status, with the client secret header when given
@@ -511,7 +510,7 @@ func TestGridStatus(t *testing.T) {
 		device.SessionID = ""
 		device.IsRunningAutomation = false
 		device.IsAvailableForAutomation = true
-		device.Device.WorkspaceID = "other-tenant-ws"
+		device.Device.WorkspaceID = "unassigned-ws"
 
 		w := statusRequest("status-secret")
 
@@ -557,7 +556,6 @@ func TestGetAutomationSessions(t *testing.T) {
 		defer cleanup()
 		device.Device.Name = "Sessions Phone"
 		device.InUseBy = "session-user"
-		device.InUseByTenant = "tenant1"
 		device.AutomationSessionStartTS = time.Now().UnixMilli()
 
 		// A second, idle device - available counts the whole reachable pool, so
@@ -615,8 +613,8 @@ func TestEnrichSessionResponse(t *testing.T) {
 	prevGridDB := gridDB
 	defer func() { gridDB = prevGridDB }()
 	gridDB = &fakeGridStore{
-		credential: models.ClientCredentials{UserID: "test-user", Tenant: "tenant1", IsActive: true},
-		workspaces: []models.Workspace{{ID: "ws1", Tenant: "tenant1"}},
+		credential: models.ClientCredentials{UserID: "test-user", IsActive: true},
+		workspaces: []models.Workspace{{ID: "ws1"}},
 	}
 
 	newEnrichmentDevice := func(udid string, providerHost string) (*devices.LocalHubDevice, func()) {
@@ -735,8 +733,8 @@ func TestGridCreateSessionStampsIdentityAtClaimTime(t *testing.T) {
 	prevGridDB := gridDB
 	defer func() { gridDB = prevGridDB }()
 	gridDB = &fakeGridStore{
-		credential: models.ClientCredentials{UserID: "claim-user", Tenant: "tenant1", IsActive: true},
-		workspaces: []models.Workspace{{ID: "ws1", Tenant: "tenant1"}},
+		credential: models.ClientCredentials{UserID: "claim-user", IsActive: true},
+		workspaces: []models.Workspace{{ID: "ws1"}},
 	}
 
 	newClaimDevice := func(udid string, providerHost string) (*devices.LocalHubDevice, func()) {
@@ -771,12 +769,11 @@ func TestGridCreateSessionStampsIdentityAtClaimTime(t *testing.T) {
 		udid := "claim-stamp-device"
 		// Capture what the device selection UI would show while the provider is
 		// still busy creating the session
-		var inUseByDuringCreate, inUseByTenantDuringCreate string
+		var inUseByDuringCreate string
 		fakeProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			claimedDevice, _ := devices.HubDeviceStore.Get(udid)
 			claimedDevice.Mu.RLock()
 			inUseByDuringCreate = claimedDevice.InUseBy
-			inUseByTenantDuringCreate = claimedDevice.InUseByTenant
 			claimedDevice.Mu.RUnlock()
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"value":{"sessionId":"claim-stamp-session","capabilities":{"platformName":"Android"}}}`))
@@ -790,7 +787,6 @@ func TestGridCreateSessionStampsIdentityAtClaimTime(t *testing.T) {
 		w := createSession(udid)
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Equal(t, "claim-user", inUseByDuringCreate)
-		assert.Equal(t, "tenant1", inUseByTenantDuringCreate)
 	})
 
 	t.Run("a failed session create clears the stamped identity", func(t *testing.T) {
@@ -810,7 +806,6 @@ func TestGridCreateSessionStampsIdentityAtClaimTime(t *testing.T) {
 		device.Mu.RLock()
 		defer device.Mu.RUnlock()
 		assert.Equal(t, "", device.InUseBy)
-		assert.Equal(t, "", device.InUseByTenant)
 		assert.False(t, device.IsRunningAutomation)
 		assert.True(t, device.IsAvailableForAutomation)
 	})
@@ -824,8 +819,8 @@ func TestGridSessionLifecycleFlow(t *testing.T) {
 	prevGridDB := gridDB
 	defer func() { gridDB = prevGridDB }()
 	gridDB = &fakeGridStore{
-		credential: models.ClientCredentials{UserID: "test-user", Tenant: "tenant1", IsActive: true},
-		workspaces: []models.Workspace{{ID: "ws1", Tenant: "tenant1"}},
+		credential: models.ClientCredentials{UserID: "test-user", IsActive: true},
+		workspaces: []models.Workspace{{ID: "ws1"}},
 	}
 
 	var proxiedRequests []string

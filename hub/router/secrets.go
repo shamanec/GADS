@@ -28,13 +28,12 @@ func newSecretStore() *auth.SecretStore {
 
 func secretKeyToResponse(key *auth.SecretKey) models.SecretKeyResponse {
 	return models.SecretKeyResponse{
-		ID:                    key.ID,
-		Origin:                key.Origin,
-		IsDefault:             key.IsDefault,
-		CreatedAt:             key.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:             key.UpdatedAt.Format(time.RFC3339),
-		UserIdentifierClaim:   key.UserIdentifierClaim,
-		TenantIdentifierClaim: key.TenantIdentifierClaim,
+		ID:                  key.ID,
+		Origin:              key.Origin,
+		IsDefault:           key.IsDefault,
+		CreatedAt:           key.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:           key.UpdatedAt.Format(time.RFC3339),
+		UserIdentifierClaim: key.UserIdentifierClaim,
 	}
 }
 
@@ -89,12 +88,11 @@ func AddSecretKey(c *gin.Context) {
 
 	// Parse request body
 	var request struct {
-		Origin                string `json:"origin" binding:"required"`
-		Key                   string `json:"key" binding:"required"`
-		IsDefault             bool   `json:"is_default"`
-		Justification         string `json:"justification" binding:"required"`
-		UserIdentifierClaim   string `json:"user_identifier_claim"`
-		TenantIdentifierClaim string `json:"tenant_identifier_claim"`
+		Origin              string `json:"origin" binding:"required"`
+		Key                 string `json:"key" binding:"required"`
+		IsDefault           bool   `json:"is_default"`
+		Justification       string `json:"justification" binding:"required"`
+		UserIdentifierClaim string `json:"user_identifier_claim"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		api.BadRequest(c, "Invalid request body")
@@ -103,13 +101,12 @@ func AddSecretKey(c *gin.Context) {
 
 	// Create secret key
 	secretKey := &auth.SecretKey{
-		Origin:                request.Origin,
-		Key:                   request.Key,
-		IsDefault:             request.IsDefault,
-		CreatedAt:             time.Now(),
-		UpdatedAt:             time.Now(),
-		UserIdentifierClaim:   request.UserIdentifierClaim,
-		TenantIdentifierClaim: request.TenantIdentifierClaim,
+		Origin:              request.Origin,
+		Key:                 request.Key,
+		IsDefault:           request.IsDefault,
+		CreatedAt:           time.Now(),
+		UpdatedAt:           time.Now(),
+		UserIdentifierClaim: request.UserIdentifierClaim,
 	}
 
 	// Add secret key to database
@@ -161,11 +158,10 @@ func UpdateSecretKey(c *gin.Context) {
 
 	// Parse request body
 	var request struct {
-		Key                   string `json:"key"`
-		IsDefault             bool   `json:"is_default"`
-		Justification         string `json:"justification" binding:"required"`
-		UserIdentifierClaim   string `json:"user_identifier_claim"`
-		TenantIdentifierClaim string `json:"tenant_identifier_claim"`
+		Key                 string `json:"key"`
+		IsDefault           bool   `json:"is_default"`
+		Justification       string `json:"justification" binding:"required"`
+		UserIdentifierClaim string `json:"user_identifier_claim"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		api.BadRequest(c, "Invalid request body")
@@ -193,9 +189,6 @@ func UpdateSecretKey(c *gin.Context) {
 	secretKey.UpdatedAt = time.Now()
 	if request.UserIdentifierClaim != "" {
 		secretKey.UserIdentifierClaim = request.UserIdentifierClaim
-	}
-	if request.TenantIdentifierClaim != "" {
-		secretKey.TenantIdentifierClaim = request.TenantIdentifierClaim
 	}
 
 	// Save secret key to database

@@ -344,14 +344,14 @@ func TestWorkspaces(t *testing.T) {
 	_, err := store.GetDefaultWorkspace()
 	assert.ErrorIs(t, err, ErrNotFound)
 
-	defaultWorkspace := models.Workspace{Name: "Default Workspace", Description: "The default one", IsDefault: true, Tenant: "tenant-a"}
+	defaultWorkspace := models.Workspace{Name: "Default Workspace", Description: "The default one", IsDefault: true}
 	require.NoError(t, store.AddWorkspace(&defaultWorkspace))
 	require.Len(t, defaultWorkspace.ID, 24, "a new workspace gets a generated id")
 
-	teamWorkspace := models.Workspace{Name: "QA Team", Description: "100% manual testing", Tenant: "tenant-a"}
+	teamWorkspace := models.Workspace{Name: "QA Team", Description: "100% manual testing"}
 	require.NoError(t, store.AddWorkspace(&teamWorkspace))
-	otherTenantWorkspace := models.Workspace{Name: "Other", Description: "Another tenant", Tenant: "tenant-b"}
-	require.NoError(t, store.AddWorkspace(&otherTenantWorkspace))
+	otherWorkspace := models.Workspace{Name: "Other", Description: "Another workspace"}
+	require.NoError(t, store.AddWorkspace(&otherWorkspace))
 
 	t.Run("lookups", func(t *testing.T) {
 		found, err := store.GetDefaultWorkspace()
@@ -364,7 +364,7 @@ func TestWorkspaces(t *testing.T) {
 
 		found, err = store.GetWorkspaceByName("Other")
 		require.NoError(t, err)
-		assert.Equal(t, otherTenantWorkspace.ID, found.ID)
+		assert.Equal(t, otherWorkspace.ID, found.ID)
 
 		_, err = store.GetWorkspaceByID("missing")
 		assert.ErrorIs(t, err, ErrNotFound)
@@ -375,7 +375,7 @@ func TestWorkspaces(t *testing.T) {
 		assert.Equal(t, "Default Workspace", all[0].Name, "workspaces are listed in creation order")
 	})
 
-	t.Run("update changes name, description and tenant only", func(t *testing.T) {
+	t.Run("update changes name and description only", func(t *testing.T) {
 		teamWorkspace.Name = "QA"
 		teamWorkspace.IsDefault = true
 		require.NoError(t, store.UpdateWorkspace(&teamWorkspace))
@@ -396,7 +396,7 @@ func TestWorkspaces(t *testing.T) {
 		assert.Equal(t, int64(3), total)
 		assert.Len(t, page, 1)
 
-		// Case-insensitive, matches name, description or tenant
+		// Case-insensitive, matches name or description
 		page, total = store.GetWorkspacesPaginated(1, 10, "MANUAL")
 		assert.Equal(t, int64(1), total)
 		require.Len(t, page, 1)
@@ -413,14 +413,22 @@ func TestWorkspaces(t *testing.T) {
 		require.NoError(t, store.AddOrUpdateDevice(&models.DBDevice{UDID: "device-1", WorkspaceID: teamWorkspace.ID}))
 		require.NoError(t, store.AddOrUpdateDevice(&models.DBDevice{UDID: "device-2", WorkspaceID: teamWorkspace.ID}))
 
-		withCounts, total, err := store.GetWorkspacesWithDeviceCount(1, 10, "", "tenant-a")
+		withCounts, total, err := store.GetWorkspacesWithDeviceCount(1, 10, "")
 		require.NoError(t, err)
-		assert.Equal(t, int64(2), total)
-		require.Len(t, withCounts, 2)
+		assert.Equal(t, int64(3), total)
+		require.Len(t, withCounts, 3)
 		assert.Equal(t, 0, withCounts[0].DeviceCount)
 		assert.Equal(t, 2, withCounts[1].DeviceCount)
+		assert.Equal(t, 0, withCounts[2].DeviceCount)
 
-		_, _, err = store.GetWorkspacesWithDeviceCount(0, 10, "", "")
+		// The search filter applies to the counted listing too
+		withCounts, total, err = store.GetWorkspacesWithDeviceCount(1, 10, "manual")
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total)
+		require.Len(t, withCounts, 1)
+		assert.Equal(t, teamWorkspace.ID, withCounts[0].ID)
+
+		_, _, err = store.GetWorkspacesWithDeviceCount(0, 10, "")
 		assert.ErrorIs(t, err, ErrInvalidPagination)
 
 		assert.True(t, store.WorkspaceHasDevices(teamWorkspace.ID))
@@ -430,7 +438,7 @@ func TestWorkspaces(t *testing.T) {
 	t.Run("user assignments", func(t *testing.T) {
 		require.NoError(t, store.AddOrUpdateUser(models.User{
 			Username: "john", Password: "secret", Role: "user",
-			WorkspaceIDs: []string{teamWorkspace.ID, otherTenantWorkspace.ID},
+			WorkspaceIDs: []string{teamWorkspace.ID, otherWorkspace.ID},
 		}))
 
 		assert.True(t, store.WorkspaceHasUsers(teamWorkspace.ID))
@@ -443,7 +451,7 @@ func TestWorkspaces(t *testing.T) {
 	})
 
 	t.Run("delete", func(t *testing.T) {
-		require.NoError(t, store.DeleteWorkspace(otherTenantWorkspace.ID))
+		require.NoError(t, store.DeleteWorkspace(otherWorkspace.ID))
 		all, err := store.GetWorkspaces()
 		require.NoError(t, err)
 		assert.Len(t, all, 2)
@@ -489,21 +497,6 @@ func TestGlobalSettings(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, minioConfig.Enabled)
 	})
-
-	t.Run("the default tenant is generated once", func(t *testing.T) {
-		tenant, err := store.GetOrCreateDefaultTenant()
-		require.NoError(t, err)
-		assert.NotEmpty(t, tenant)
-
-		sameTenant, err := store.GetOrCreateDefaultTenant()
-		require.NoError(t, err)
-		assert.Equal(t, tenant, sameTenant)
-
-		require.NoError(t, store.SetDefaultTenant("imported-tenant"))
-		importedTenant, err := store.GetOrCreateDefaultTenant()
-		require.NoError(t, err)
-		assert.Equal(t, "imported-tenant", importedTenant)
-	})
 }
 
 func TestFiles(t *testing.T) {
@@ -520,7 +513,7 @@ func TestFiles(t *testing.T) {
 		return contentBytes
 	}
 
-	appMetadata := models.DBFileMetadata{Type: "app", Description: "Build 1", UploadedBy: "admin", OriginalName: "app.apk", Tenant: "tenant-a"}
+	appMetadata := models.DBFileMetadata{Type: "app", Description: "Build 1", UploadedBy: "admin", OriginalName: "app.apk"}
 	appID, err := store.UploadFile(strings.NewReader("apk bytes"), "generated-name", appMetadata, false)
 	require.NoError(t, err)
 
@@ -627,95 +620,96 @@ func TestCustomActionsAndFavorites(t *testing.T) {
 	store := newTestStore(t)
 
 	action := models.CustomAction{
-		Name: "Swipe up", ActionType: "swipe", Tenant: "tenant-a", CreatedBy: "admin",
+		Name: "Swipe up", ActionType: "swipe", CreatedBy: "admin",
 		Parameters: map[string]any{"x": 100.0, "y": 500.0, "endX": 100.0, "endY": 50.0},
 	}
 	require.NoError(t, store.CreateCustomAction(&action))
 	require.NotEmpty(t, action.ID)
 	assert.False(t, action.CreatedAt.IsZero())
 
-	t.Run("actions are isolated per tenant", func(t *testing.T) {
-		found, err := store.GetCustomAction(action.ID, "tenant-a")
+	t.Run("lookups", func(t *testing.T) {
+		found, err := store.GetCustomAction(action.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "Swipe up", found.Name)
 		assert.Equal(t, 500.0, found.Parameters["y"])
 
-		_, err = store.GetCustomAction(action.ID, "tenant-b")
+		_, err = store.GetCustomAction("missing")
 		assert.ErrorIs(t, err, ErrNotFound)
 
-		otherTenantActions, err := store.GetCustomActions("tenant-b")
+		allActions, err := store.GetCustomActions()
 		require.NoError(t, err)
-		assert.Empty(t, otherTenantActions)
+		require.Len(t, allActions, 1)
+		assert.Equal(t, action.ID, allActions[0].ID)
 	})
 
 	t.Run("update keeps creator and creation time", func(t *testing.T) {
 		updates := models.CustomAction{Name: "Swipe down", ActionType: "swipe", Parameters: map[string]any{"x": 1.0}}
-		require.NoError(t, store.UpdateCustomAction(action.ID, "tenant-a", &updates))
+		require.NoError(t, store.UpdateCustomAction(action.ID, &updates))
 
-		found, err := store.GetCustomAction(action.ID, "tenant-a")
+		found, err := store.GetCustomAction(action.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "Swipe down", found.Name)
 		assert.Equal(t, "admin", found.CreatedBy)
 		assert.True(t, action.CreatedAt.Equal(found.CreatedAt))
 
-		assert.ErrorIs(t, store.UpdateCustomAction(action.ID, "tenant-b", &updates), ErrNotFound)
+		assert.ErrorIs(t, store.UpdateCustomAction("missing", &updates), ErrNotFound)
 	})
 
 	t.Run("favorites", func(t *testing.T) {
-		require.NoError(t, store.AddUserFavoriteAction("john", "tenant-a", action.ID))
-		assert.ErrorIs(t, store.AddUserFavoriteAction("john", "tenant-a", action.ID), ErrAlreadyExists)
+		require.NoError(t, store.AddUserFavoriteAction("john", action.ID))
+		assert.ErrorIs(t, store.AddUserFavoriteAction("john", action.ID), ErrAlreadyExists)
 
-		favoriteIDs, err := store.GetUserFavoriteActionIDs("john", "tenant-a")
+		favoriteIDs, err := store.GetUserFavoriteActionIDs("john")
 		require.NoError(t, err)
 		assert.Equal(t, []string{action.ID}, favoriteIDs)
 
-		favoriteActions, err := store.GetUserFavoriteActions("john", "tenant-a")
+		favoriteActions, err := store.GetUserFavoriteActions("john")
 		require.NoError(t, err)
 		require.Len(t, favoriteActions, 1)
 		assert.Equal(t, action.ID, favoriteActions[0].ID)
 
 		// The limit of favorites per user
 		for actionIndex := range maxFavoriteActionsPerUser - 1 {
-			extraAction := models.CustomAction{Name: fmt.Sprintf("Action %d", actionIndex), ActionType: "tap", Tenant: "tenant-a"}
+			extraAction := models.CustomAction{Name: fmt.Sprintf("Action %d", actionIndex), ActionType: "tap"}
 			require.NoError(t, store.CreateCustomAction(&extraAction))
-			require.NoError(t, store.AddUserFavoriteAction("john", "tenant-a", extraAction.ID))
+			require.NoError(t, store.AddUserFavoriteAction("john", extraAction.ID))
 		}
-		overLimitAction := models.CustomAction{Name: "One too many", ActionType: "tap", Tenant: "tenant-a"}
+		overLimitAction := models.CustomAction{Name: "One too many", ActionType: "tap"}
 		require.NoError(t, store.CreateCustomAction(&overLimitAction))
-		err = store.AddUserFavoriteAction("john", "tenant-a", overLimitAction.ID)
+		err = store.AddUserFavoriteAction("john", overLimitAction.ID)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "maximum")
 
-		count, err := store.CountUserFavoriteActions("john", "tenant-a")
+		count, err := store.CountUserFavoriteActions("john")
 		require.NoError(t, err)
 		assert.Equal(t, int64(maxFavoriteActionsPerUser), count)
 
-		require.NoError(t, store.RemoveUserFavoriteAction("john", "tenant-a", action.ID))
-		count, err = store.CountUserFavoriteActions("john", "tenant-a")
+		require.NoError(t, store.RemoveUserFavoriteAction("john", action.ID))
+		count, err = store.CountUserFavoriteActions("john")
 		require.NoError(t, err)
 		assert.Equal(t, int64(maxFavoriteActionsPerUser-1), count)
 	})
 
 	t.Run("deleting an action removes its favorites", func(t *testing.T) {
-		require.NoError(t, store.AddUserFavoriteAction("jane", "tenant-a", action.ID))
-
-		// Another tenant cannot delete the action or its favorites
-		require.NoError(t, store.DeleteCustomAction(action.ID, "tenant-b"))
-		favoriteIDs, err := store.GetUserFavoriteActionIDs("jane", "tenant-a")
+		require.NoError(t, store.AddUserFavoriteAction("jane", action.ID))
+		favoriteIDs, err := store.GetUserFavoriteActionIDs("jane")
 		require.NoError(t, err)
 		assert.Len(t, favoriteIDs, 1)
 
-		require.NoError(t, store.DeleteCustomAction(action.ID, "tenant-a"))
-		favoriteIDs, err = store.GetUserFavoriteActionIDs("jane", "tenant-a")
+		require.NoError(t, store.DeleteCustomAction(action.ID))
+		favoriteIDs, err = store.GetUserFavoriteActionIDs("jane")
 		require.NoError(t, err)
 		assert.Empty(t, favoriteIDs)
+
+		_, err = store.GetCustomAction(action.ID)
+		assert.ErrorIs(t, err, ErrNotFound)
 	})
 }
 
 func TestClientCredentials(t *testing.T) {
 	store := newTestStore(t)
 
-	created, err := store.CreateClientCredential("CI", "Pipeline access", "john", "tenant-a")
+	created, err := store.CreateClientCredential("CI", "Pipeline access", "john")
 	require.NoError(t, err)
 	plainSecret := created.ClientSecret
 	require.NotEmpty(t, plainSecret)
@@ -771,7 +765,7 @@ func TestClientCredentials(t *testing.T) {
 	})
 
 	t.Run("listings contain only active credentials", func(t *testing.T) {
-		_, err := store.CreateClientCredential("Second", "", "john", "tenant-a")
+		_, err := store.CreateClientCredential("Second", "", "john")
 		require.NoError(t, err)
 
 		byUser, err := store.GetClientCredentialsByUser("john")
@@ -783,9 +777,6 @@ func TestClientCredentials(t *testing.T) {
 		byUser, err = store.GetClientCredentialsByUser("john")
 		require.NoError(t, err)
 		assert.Len(t, byUser, 1)
-		byTenant, err := store.GetClientCredentialsByTenant("tenant-a")
-		require.NoError(t, err)
-		assert.Len(t, byTenant, 1)
 
 		_, err = store.ValidateClientCredentials(created.ClientID, plainSecret)
 		assert.Error(t, err, "a deactivated credential must not validate")

@@ -30,7 +30,7 @@ func NewMockCredentialStore() *MockCredentialStore {
 	}
 }
 
-func (m *MockCredentialStore) CreateClientCredential(name, description, userID, tenant string) (models.ClientCredentials, error) {
+func (m *MockCredentialStore) CreateClientCredential(name, description, userID string) (models.ClientCredentials, error) {
 	if m.shouldError {
 		return models.ClientCredentials{}, errors.New("mock error")
 	}
@@ -41,7 +41,6 @@ func (m *MockCredentialStore) CreateClientCredential(name, description, userID, 
 		Name:         name,
 		Description:  description,
 		UserID:       userID,
-		Tenant:       tenant,
 		IsActive:     true,
 		CreatedAt:    time.Now(),
 		UpdatedAt:    time.Now(),
@@ -72,21 +71,6 @@ func (m *MockCredentialStore) GetClientCredentialsByUser(userID string) ([]model
 	var result []models.ClientCredentials
 	for _, cred := range m.credentials {
 		if cred.UserID == userID && cred.IsActive {
-			result = append(result, cred)
-		}
-	}
-
-	return result, nil
-}
-
-func (m *MockCredentialStore) GetClientCredentialsByTenant(tenant string) ([]models.ClientCredentials, error) {
-	if m.shouldError {
-		return nil, errors.New("mock error")
-	}
-
-	var result []models.ClientCredentials
-	for _, cred := range m.credentials {
-		if cred.Tenant == tenant && cred.IsActive {
 			result = append(result, cred)
 		}
 	}
@@ -150,7 +134,7 @@ func TestCreateCredential(t *testing.T) {
 	mock := NewMockCredentialStore()
 
 	// Test successful creation
-	credential, err := CreateCredential(ctx, mock, "test_name", "test_description", "user123", "tenant1")
+	credential, err := CreateCredential(ctx, mock, "test_name", "test_description", "user123")
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
@@ -159,13 +143,13 @@ func TestCreateCredential(t *testing.T) {
 	}
 
 	// Test empty name
-	_, err = CreateCredential(ctx, mock, "", "test_description", "user123", "tenant1")
+	_, err = CreateCredential(ctx, mock, "", "test_description", "user123")
 	if err == nil {
 		t.Error("Expected error for empty name")
 	}
 
 	// Test empty userID
-	_, err = CreateCredential(ctx, mock, "test_name", "test_description", "", "tenant1")
+	_, err = CreateCredential(ctx, mock, "test_name", "test_description", "")
 	if err == nil {
 		t.Error("Expected error for empty userID")
 	}
@@ -179,13 +163,12 @@ func TestGetCredential(t *testing.T) {
 	testCred := models.ClientCredentials{
 		ClientID: "test_id",
 		UserID:   "user123",
-		Tenant:   "tenant1",
 		Name:     "test_name",
 	}
 	mock.credentials["test_id"] = testCred
 
 	// Test successful get
-	credential, err := GetCredential(ctx, mock, "test_id", "user123", "tenant1")
+	credential, err := GetCredential(ctx, mock, "test_id", "user123")
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
@@ -194,19 +177,13 @@ func TestGetCredential(t *testing.T) {
 	}
 
 	// Test wrong user
-	_, err = GetCredential(ctx, mock, "test_id", "user999", "tenant1")
+	_, err = GetCredential(ctx, mock, "test_id", "user999")
 	if err == nil {
 		t.Error("Expected error for wrong user")
 	}
 
-	// Test wrong tenant
-	_, err = GetCredential(ctx, mock, "test_id", "user123", "tenant2")
-	if err == nil {
-		t.Error("Expected error for wrong tenant")
-	}
-
 	// Test empty userID
-	_, err = GetCredential(ctx, mock, "test_id", "", "tenant1")
+	_, err = GetCredential(ctx, mock, "test_id", "")
 	if err == nil {
 		t.Error("Expected error for empty userID")
 	}
@@ -220,25 +197,21 @@ func TestListCredentials(t *testing.T) {
 	testCred1 := models.ClientCredentials{
 		ClientID: "test_id_1",
 		UserID:   "user123",
-		Tenant:   "tenant1",
 		IsActive: true,
 	}
 	testCred2 := models.ClientCredentials{
 		ClientID: "test_id_2",
 		UserID:   "user123",
-		Tenant:   "tenant1",
 		IsActive: true,
 	}
 	testCred3 := models.ClientCredentials{
 		ClientID: "test_id_3",
-		UserID:   "user123",
-		Tenant:   "tenant2",
+		UserID:   "user456",
 		IsActive: true,
 	}
 	testCred4 := models.ClientCredentials{
 		ClientID: "test_id_4",
 		UserID:   "user123",
-		Tenant:   "tenant1",
 		IsActive: false, // Inactive credential
 	}
 
@@ -247,43 +220,37 @@ func TestListCredentials(t *testing.T) {
 	mock.credentials["test_id_3"] = testCred3
 	mock.credentials["test_id_4"] = testCred4
 
-	// Test successful list for tenant1 - should return only 2 active credentials
-	credentials, err := ListCredentials(ctx, mock, "user123", "tenant1")
+	// Only the 2 active credentials of user123 are listed
+	credentials, err := ListCredentials(ctx, mock, "user123")
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
 	if len(credentials) != 2 {
-		t.Errorf("Expected 2 credentials for tenant1, got %d", len(credentials))
+		t.Errorf("Expected 2 credentials for user123, got %d", len(credentials))
 	}
 
-	// Test list for tenant2 - should return only 1 credential
-	credentials, err = ListCredentials(ctx, mock, "user123", "tenant2")
+	// Another user only sees their own credential
+	credentials, err = ListCredentials(ctx, mock, "user456")
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
 	if len(credentials) != 1 {
-		t.Errorf("Expected 1 credential for tenant2, got %d", len(credentials))
+		t.Errorf("Expected 1 credential for user456, got %d", len(credentials))
 	}
 
-	// Test list for non-existent tenant - should return 0 credentials
-	credentials, err = ListCredentials(ctx, mock, "user123", "tenant_nonexistent")
+	// A user without credentials gets none
+	credentials, err = ListCredentials(ctx, mock, "user_nonexistent")
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
 	if len(credentials) != 0 {
-		t.Errorf("Expected 0 credentials for non-existent tenant, got %d", len(credentials))
+		t.Errorf("Expected 0 credentials for unknown user, got %d", len(credentials))
 	}
 
 	// Test empty userID
-	_, err = ListCredentials(ctx, mock, "", "tenant1")
+	_, err = ListCredentials(ctx, mock, "")
 	if err == nil {
 		t.Error("Expected error for empty userID")
-	}
-
-	// Test empty tenant
-	_, err = ListCredentials(ctx, mock, "user123", "")
-	if err == nil {
-		t.Error("Expected error for empty tenant")
 	}
 }
 
@@ -295,13 +262,12 @@ func TestUpdateCredential(t *testing.T) {
 	testCred := models.ClientCredentials{
 		ClientID: "test_id",
 		UserID:   "user123",
-		Tenant:   "tenant1",
 		Name:     "old_name",
 	}
 	mock.credentials["test_id"] = testCred
 
 	// Test successful update
-	err := UpdateCredential(ctx, mock, "test_id", "new_name", "new_description", "user123", "tenant1")
+	err := UpdateCredential(ctx, mock, "test_id", "new_name", "new_description", "user123")
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
@@ -321,13 +287,12 @@ func TestRevokeCredential(t *testing.T) {
 	testCred := models.ClientCredentials{
 		ClientID: "test_id",
 		UserID:   "user123",
-		Tenant:   "tenant1",
 		IsActive: true,
 	}
 	mock.credentials["test_id"] = testCred
 
 	// Test successful revoke
-	err := RevokeCredential(ctx, mock, "test_id", "user123", "tenant1")
+	err := RevokeCredential(ctx, mock, "test_id", "user123")
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
@@ -347,13 +312,12 @@ func TestValidateCredentials(t *testing.T) {
 	testCred := models.ClientCredentials{
 		ClientID:     "test_id",
 		ClientSecret: "test_secret",
-		Tenant:       "tenant1",
 		IsActive:     true,
 	}
 	mock.credentials["test_id"] = testCred
 
 	// Test successful validation
-	credential, err := ValidateCredentials(ctx, mock, "test_id", "test_secret", "tenant1")
+	credential, err := ValidateCredentials(ctx, mock, "test_id", "test_secret")
 	if err != nil {
 		t.Errorf("Expected no error, got %v", err)
 	}
@@ -362,24 +326,18 @@ func TestValidateCredentials(t *testing.T) {
 	}
 
 	// Test wrong secret
-	_, err = ValidateCredentials(ctx, mock, "test_id", "wrong_secret", "tenant1")
+	_, err = ValidateCredentials(ctx, mock, "test_id", "wrong_secret")
 	if err == nil {
 		t.Error("Expected error for wrong secret")
 	}
 
-	// Test wrong tenant
-	_, err = ValidateCredentials(ctx, mock, "test_id", "test_secret", "tenant2")
-	if err == nil {
-		t.Error("Expected error for wrong tenant")
-	}
-
 	// Test empty credentials
-	_, err = ValidateCredentials(ctx, mock, "", "test_secret", "tenant1")
+	_, err = ValidateCredentials(ctx, mock, "", "test_secret")
 	if err == nil {
 		t.Error("Expected error for empty client ID")
 	}
 
-	_, err = ValidateCredentials(ctx, mock, "test_id", "", "tenant1")
+	_, err = ValidateCredentials(ctx, mock, "test_id", "")
 	if err == nil {
 		t.Error("Expected error for empty client secret")
 	}

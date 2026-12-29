@@ -85,7 +85,7 @@ func registerGridRoutes(grid *gin.RouterGroup) {
 // keeping healthchecks credential-free. With a valid client secret sent as
 // `Authorization: Bearer <secret>` (the same credential used for session creation)
 // the response also carries the per-device list plus a readiness flag scoped to
-// that credential's workspaces - other tenants' devices are never revealed
+// that credential's workspaces - devices outside them are never revealed
 func GridStatus(c *gin.Context) {
 	type gridStatusDevice struct {
 		UDID              string `json:"udid"`
@@ -154,7 +154,7 @@ func GridStatus(c *gin.Context) {
 	if !ready {
 		message = "no devices available"
 	}
-	// The queue depth is a global count - it reveals nothing tenant-specific,
+	// The queue depth is a global count - it reveals nothing workspace-specific,
 	// so it is reported to anonymous callers too
 	value := gin.H{"ready": ready, "message": message, "queued": gridQueue.depth()}
 	if scopedUser != nil {
@@ -175,7 +175,6 @@ type automationSession struct {
 	DeviceOSVersion string `json:"device_os_version"`
 	Provider        string `json:"provider"`
 	InUseBy         string `json:"in_use_by"`
-	InUseByTenant   string `json:"in_use_by_tenant"`
 	StartedTS       int64  `json:"started_ts"`
 	LastCommandTS   int64  `json:"last_command_ts"`
 }
@@ -192,7 +191,6 @@ func GetAutomationSessions(c *gin.Context) {
 			DeviceOSVersion: sessionDevice.Device.OSVersion,
 			Provider:        sessionDevice.Device.Provider,
 			InUseBy:         sessionDevice.InUseBy,
-			InUseByTenant:   sessionDevice.InUseByTenant,
 			StartedTS:       sessionDevice.AutomationSessionStartTS,
 			LastCommandTS:   sessionDevice.LastAutomationActionTS,
 		})
@@ -339,7 +337,6 @@ func killProviderAppiumSession(deviceHost, deviceUDID, sessionID string) error {
 // with the workspaces its sessions are allowed to claim devices from
 type gridUser struct {
 	UserID              string
-	Tenant              string
 	AllowedWorkspaceIDs []string
 }
 
@@ -359,38 +356,23 @@ func resolveGridUser(clientSecret string) (gridUser, *W3CError) {
 		return gridUser{}, &W3CError{HTTPStatus: http.StatusUnauthorized, Code: "session not created", Message: "Invalid client credentials"}
 	}
 
-	user := gridUser{UserID: credential.UserID, Tenant: credential.Tenant}
+	// A credential acts on behalf of the GADS user that owns it
+	dbUser, err := gridDB.GetUser(credential.UserID)
+	if err != nil {
+		return gridUser{}, &W3CError{HTTPStatus: http.StatusUnauthorized, Code: "session not created", Message: "User not found"}
+	}
 
-	if credential.Tenant != "" {
-		defaultTenant, _ := gridDB.GetOrCreateDefaultTenant()
-		useAllTenantWorkspaces := true
+	user := gridUser{UserID: credential.UserID}
 
-		// Check if we need to filter by user workspaces
-		if credential.Tenant == defaultTenant && credential.UserID != "" {
-			dbUser, err := gridDB.GetUser(credential.UserID)
-			if err != nil {
-				return gridUser{}, &W3CError{HTTPStatus: http.StatusUnauthorized, Code: "session not created", Message: "User not found"}
-			}
-
-			if dbUser.Role != "admin" {
-				// Regular user: only assigned workspaces
-				useAllTenantWorkspaces = false
-				userWorkspaces := gridDB.GetUserWorkspaces(credential.UserID)
-				for _, ws := range userWorkspaces {
-					user.AllowedWorkspaceIDs = append(user.AllowedWorkspaceIDs, ws.ID)
-				}
-			}
-		}
-
-		// Admin users or non-default tenant: all workspaces of the tenant
-		if useAllTenantWorkspaces {
-			allWorkspaces, _ := gridDB.GetWorkspaces()
-			for _, ws := range allWorkspaces {
-				if ws.Tenant == credential.Tenant {
-					user.AllowedWorkspaceIDs = append(user.AllowedWorkspaceIDs, ws.ID)
-				}
-			}
-		}
+	// Admins may use devices from every workspace, other users only from their assigned ones
+	var allowedWorkspaces []models.Workspace
+	if dbUser.Role == "admin" {
+		allowedWorkspaces, _ = gridDB.GetWorkspaces()
+	} else {
+		allowedWorkspaces = gridDB.GetUserWorkspaces(credential.UserID)
+	}
+	for _, workspace := range allowedWorkspaces {
+		user.AllowedWorkspaceIDs = append(user.AllowedWorkspaceIDs, workspace.ID)
 	}
 
 	return user, nil
@@ -493,7 +475,6 @@ func GridCreateSession(c *gin.Context) {
 	foundDevice.ClaimForAutomation(newCommandTimeoutMS)
 	if !foundDevice.HasUISession() && !foundDevice.HasActiveLease() {
 		foundDevice.InUseBy = automationUser
-		foundDevice.InUseByTenant = user.Tenant
 		foundDevice.InUseTS = time.Now().UnixMilli()
 	}
 	foundDevice.Mu.Unlock()
@@ -817,7 +798,7 @@ func getDeviceByUDID(udid string) (*devices.LocalHubDevice, error) {
 	return nil, fmt.Errorf("No device with udid `%s` was found", udid)
 }
 
-func findAvailableDevice(candidate gridCandidate, allowedWorkspaceIDs []string, userID string, userTenant string) (*devices.LocalHubDevice, error) {
+func findAvailableDevice(candidate gridCandidate, allowedWorkspaceIDs []string, userID string) (*devices.LocalHubDevice, error) {
 	var foundDevice *devices.LocalHubDevice
 
 	deviceUDID := candidate.DeviceUDID
@@ -839,7 +820,7 @@ func findAvailableDevice(candidate gridCandidate, allowedWorkspaceIDs []string, 
 		lastUpdated := d.LastUpdatedTimestamp
 		usage := d.Device.Usage
 		appiumEnabled := d.AppiumEnabled
-		isLockedByOther := d.IsLockedByOther(userID, userTenant)
+		isLockedByOther := d.IsLockedByOther(userID)
 		d.Mu.RUnlock()
 
 		// Check if device is in allowed workspaces
@@ -903,7 +884,7 @@ func findAvailableDevice(candidate gridCandidate, allowedWorkspaceIDs []string, 
 			usage := localDevice.Device.Usage
 			appiumEnabled := localDevice.AppiumEnabled
 			wsID := localDevice.Device.WorkspaceID
-			isLockedByOther := localDevice.IsLockedByOther(userID, userTenant)
+			isLockedByOther := localDevice.IsLockedByOther(userID)
 			localDevice.Mu.RUnlock()
 
 			if !strings.EqualFold(os, targetOS) ||

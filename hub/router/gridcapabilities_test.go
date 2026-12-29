@@ -14,6 +14,7 @@ import (
 	"GADS/hub/devices"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseSessionRequest(t *testing.T) {
@@ -304,7 +306,11 @@ type fakeGridStore struct {
 	credential    models.ClientCredentials
 	credentialErr error
 	user          models.User
-	workspaces    []models.Workspace
+	userErr       error
+	// workspaces are all workspaces of the hub
+	workspaces []models.Workspace
+	// userWorkspaces are the workspaces assigned to the user - all workspaces when nil
+	userWorkspaces []models.Workspace
 }
 
 func (f *fakeGridStore) GetClientCredentialBySecret(clientSecret string) (models.ClientCredentials, error) {
@@ -312,10 +318,13 @@ func (f *fakeGridStore) GetClientCredentialBySecret(clientSecret string) (models
 }
 
 func (f *fakeGridStore) GetUser(username string) (models.User, error) {
-	return f.user, nil
+	return f.user, f.userErr
 }
 
 func (f *fakeGridStore) GetUserWorkspaces(username string) []models.Workspace {
+	if f.userWorkspaces != nil {
+		return f.userWorkspaces
+	}
 	return f.workspaces
 }
 
@@ -323,8 +332,55 @@ func (f *fakeGridStore) GetWorkspaces() ([]models.Workspace, error) {
 	return f.workspaces, nil
 }
 
-func (f *fakeGridStore) GetOrCreateDefaultTenant() (string, error) {
-	return "default", nil
+func TestResolveGridUser(t *testing.T) {
+	prevGridDB := gridDB
+	defer func() { gridDB = prevGridDB }()
+
+	allWorkspaces := []models.Workspace{{ID: "ws1"}, {ID: "ws2"}, {ID: "ws3"}}
+	credential := models.ClientCredentials{UserID: "owner", IsActive: true}
+
+	t.Run("admin owner may use every workspace", func(t *testing.T) {
+		gridDB = &fakeGridStore{
+			credential:     credential,
+			user:           models.User{Username: "owner", Role: "admin"},
+			workspaces:     allWorkspaces,
+			userWorkspaces: []models.Workspace{{ID: "ws1"}},
+		}
+		user, w3cErr := resolveGridUser("secret")
+		require.Nil(t, w3cErr)
+		assert.Equal(t, "owner", user.UserID)
+		assert.Equal(t, []string{"ws1", "ws2", "ws3"}, user.AllowedWorkspaceIDs)
+	})
+
+	t.Run("regular owner may use only assigned workspaces", func(t *testing.T) {
+		gridDB = &fakeGridStore{
+			credential:     credential,
+			user:           models.User{Username: "owner", Role: "user"},
+			workspaces:     allWorkspaces,
+			userWorkspaces: []models.Workspace{{ID: "ws2"}},
+		}
+		user, w3cErr := resolveGridUser("secret")
+		require.Nil(t, w3cErr)
+		assert.Equal(t, []string{"ws2"}, user.AllowedWorkspaceIDs)
+	})
+
+	t.Run("credential of an unknown user is rejected", func(t *testing.T) {
+		gridDB = &fakeGridStore{
+			credential: credential,
+			userErr:    errors.New("not found"),
+			workspaces: allWorkspaces,
+		}
+		_, w3cErr := resolveGridUser("secret")
+		require.NotNil(t, w3cErr)
+		assert.Equal(t, http.StatusUnauthorized, w3cErr.HTTPStatus)
+	})
+
+	t.Run("missing secret is rejected", func(t *testing.T) {
+		gridDB = &fakeGridStore{credential: credential, workspaces: allWorkspaces}
+		_, w3cErr := resolveGridUser("")
+		require.NotNil(t, w3cErr)
+		assert.Equal(t, http.StatusUnauthorized, w3cErr.HTTPStatus)
+	})
 }
 
 func newGridTestRouter() *gin.Engine {
@@ -339,8 +395,8 @@ func TestGridCreateSessionHandler(t *testing.T) {
 	prevGridDB := gridDB
 	defer func() { gridDB = prevGridDB }()
 	gridDB = &fakeGridStore{
-		credential: models.ClientCredentials{UserID: "test-user", Tenant: "tenant1", IsActive: true},
-		workspaces: []models.Workspace{{ID: "ws1", Tenant: "tenant1"}},
+		credential: models.ClientCredentials{UserID: "test-user", IsActive: true},
+		workspaces: []models.Workspace{{ID: "ws1"}},
 	}
 
 	t.Run("session created with split caps and secret stripped before forwarding", func(t *testing.T) {

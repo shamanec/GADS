@@ -27,7 +27,7 @@ import (
 //
 // - Password: base64(HMAC-SHA1(shared_secret, username))
 //
-// The username suffix is customizable for multi-tenant deployments and environment isolation.
+// The username suffix is customizable to isolate deployments and environments.
 //
 // Returns:
 // - username: Time-limited username containing expiration timestamp and suffix

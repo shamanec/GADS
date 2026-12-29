@@ -164,13 +164,6 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 		os.Exit(1)
 	}
 
-	// Get the default tenant
-	defaultTenant, err := db.GlobalStore.GetOrCreateDefaultTenant()
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to get default tenant - %s", err))
-		os.Exit(1)
-	}
-
 	// Check if the default workspace exists
 	defaultWorkspace, err := db.GlobalStore.GetDefaultWorkspace()
 	if err != nil {
@@ -179,19 +172,11 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 			Name:        "Default Workspace",
 			Description: "This is the default workspace.",
 			IsDefault:   true,
-			Tenant:      defaultTenant,
 		}
 		err := db.GlobalStore.AddWorkspace(&defaultWorkspace)
 		if err != nil {
 			slog.Error(fmt.Sprintf("Failed to create default workspace - %s", err))
 			os.Exit(1)
-		}
-	} else if defaultWorkspace.Tenant == "" {
-		// Update existing default workspace to have tenant if missing
-		defaultWorkspace.Tenant = defaultTenant
-		err := db.GlobalStore.UpdateWorkspace(&defaultWorkspace)
-		if err != nil {
-			slog.Info(fmt.Sprintf("Failed to update default workspace with tenant - %s", err))
 		}
 	}
 
@@ -235,19 +220,6 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 					slog.Info(fmt.Sprintf("Failed to associate device %s with default workspace - %s", device.UDID, err))
 					continue
 				}
-			}
-		}
-	}
-
-	// Update all workspaces without tenant to use default tenant
-	workspaces, _ := db.GlobalStore.GetWorkspaces()
-	for _, workspace := range workspaces {
-		if workspace.Tenant == "" {
-			workspace.Tenant = defaultTenant
-			err := db.GlobalStore.UpdateWorkspace(&workspace)
-			if err != nil {
-				slog.Info(fmt.Sprintf("Failed to update workspace %s with default tenant - %s", workspace.Name, err))
-				continue
 			}
 		}
 	}

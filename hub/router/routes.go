@@ -516,25 +516,20 @@ func DeviceInUseWS(c *gin.Context) {
 		return
 	}
 
-	var username string
-	var userTenant string
-
 	// Extract token from the request
 	claims, err := auth.GetClaimsFromRequest(c)
 	if err != nil || claims.Username == "" {
 		c.Status(http.StatusUnauthorized)
 		return
 	}
-	username = claims.Username
-	userTenant = claims.Tenant
 
-	runDeviceInUseSession(c, udid, username, userTenant, claims.SessionID)
+	runDeviceInUseSession(c, udid, claims.Username, claims.SessionID)
 }
 
 // runDeviceInUseSession holds a device for an already authenticated user for as long as
 // their in-use websocket stays open. It ends the session - and with it the UI lock - when
 // the user goes away, stays inactive for too long, or the device is lost.
-func runDeviceInUseSession(c *gin.Context, udid, username, userTenant, authSessionID string) {
+func runDeviceInUseSession(c *gin.Context, udid, username, authSessionID string) {
 	// Verify if the device is already in use by another user
 	device, exists := devices.HubDeviceStore.Get(udid)
 	if !exists {
@@ -544,7 +539,7 @@ func runDeviceInUseSession(c *gin.Context, udid, username, userTenant, authSessi
 
 	device.Mu.Lock()
 
-	if device.IsLockedByOther(username, userTenant) {
+	if device.IsLockedByOther(username) {
 		device.Mu.Unlock()
 		c.Status(http.StatusConflict)
 		return
@@ -556,7 +551,7 @@ func runDeviceInUseSession(c *gin.Context, udid, username, userTenant, authSessi
 	// For a pure UI session (no prior lock), reserve the device now to prevent a race
 	// between passing the check above and completing the WebSocket upgrade below.
 	if !device.HasActiveLease() {
-		device.AcquireLock(username, userTenant, devices.LockSourceUI) //nolint:errcheck — AcquireLock only fails when locked by other, already checked above
+		device.AcquireLock(username, devices.LockSourceUI) //nolint:errcheck — AcquireLock only fails when locked by other, already checked above
 	}
 	device.Mu.Unlock()
 
@@ -1030,17 +1025,6 @@ func GetApps(c *gin.Context) {
 		api.InternalError(c, fmt.Sprintf("Failed to retrieve apps - %s", err))
 		return
 	}
-	// The app library is tenant-scoped: users see only their tenant's uploads, admins see all.
-	if c.GetString("role") != "admin" {
-		tenant := c.GetString("tenant")
-		scoped := make([]models.DBFile, 0, len(files))
-		for _, f := range files {
-			if f.Metadata.Tenant != "" && f.Metadata.Tenant == tenant {
-				scoped = append(scoped, f)
-			}
-		}
-		files = scoped
-	}
 	api.OK(c, "Successfully retrieved apps", files)
 }
 
@@ -1089,7 +1073,6 @@ func UploadApp(c *gin.Context) {
 		Description:  c.PostForm("description"),
 		UploadedBy:   c.GetString("username"),
 		OriginalName: file.Filename,
-		Tenant:       c.GetString("tenant"),
 	}
 
 	fileID, err := db.GlobalStore.UploadFile(openedFile, uuid.NewString(), metadata, false)
@@ -1402,9 +1385,7 @@ func ReleaseDevice(c *gin.Context) {
 		}
 
 		isAdmin := claims.Role == "admin"
-		isHolder := releaseDevice.InUseBy != "" &&
-			releaseDevice.InUseBy == claims.Username &&
-			releaseDevice.InUseByTenant == claims.Tenant
+		isHolder := releaseDevice.InUseBy != "" && releaseDevice.InUseBy == claims.Username
 
 		// A device running automation may be released by anyone (the UI confirms first).
 		// Otherwise only an admin or the current holder may release an in-use device.
@@ -1430,7 +1411,6 @@ func ReleaseDevice(c *gin.Context) {
 type lockDeviceResponse struct {
 	UDID        string `json:"udid"`
 	LockedBy    string `json:"locked_by"`
-	Tenant      string `json:"tenant"`
 	ExpiresAtMS int64  `json:"expires_at_ms"`
 }
 
@@ -1469,7 +1449,7 @@ func LockDevice(c *gin.Context) {
 	device.Mu.Lock()
 	defer device.Mu.Unlock()
 
-	if device.IsLockedByOther(claims.Username, claims.Tenant) {
+	if device.IsLockedByOther(claims.Username) {
 		if claims.Role != "admin" {
 			api.Conflict(c, fmt.Sprintf("Device `%s` is already locked by another user", udid))
 			return
@@ -1481,14 +1461,13 @@ func LockDevice(c *gin.Context) {
 		device.ReleaseLock()
 	}
 
-	device.AcquireLock(claims.Username, claims.Tenant, devices.LockSourceAPI) //nolint:errcheck — IsLockedByOther already checked above
+	device.AcquireLock(claims.Username, devices.LockSourceAPI) //nolint:errcheck — IsLockedByOther already checked above
 	expiresAt := time.Now().Add(time.Duration(ttl) * time.Minute).UnixMilli()
 	device.LeaseExpiresAt = expiresAt
 
 	c.JSON(http.StatusOK, lockDeviceResponse{
 		UDID:        udid,
 		LockedBy:    claims.Username,
-		Tenant:      claims.Tenant,
 		ExpiresAtMS: expiresAt,
 	})
 }
@@ -1529,7 +1508,7 @@ func UnlockDevice(c *gin.Context) {
 		return
 	}
 
-	if device.IsLockedByOther(claims.Username, claims.Tenant) {
+	if device.IsLockedByOther(claims.Username) {
 		if claims.Role != "admin" {
 			api.Conflict(c, fmt.Sprintf("Device `%s` is locked by another user", udid))
 			return

@@ -68,7 +68,6 @@ func importSteps() []importStep {
 	settingsFilter := func(settingsType string) bson.M { return bson.M{"type": settingsType} }
 
 	return []importStep{
-		{label: "Default tenant", collection: "global_settings", table: "global_settings", filter: settingsFilter("default-tenant"), run: importDefaultTenant},
 		{label: "Stream settings", collection: "global_settings", table: "global_settings", filter: settingsFilter("stream-settings"), run: importStreamSettings},
 		{label: "TURN config", collection: "global_settings", table: "global_settings", filter: settingsFilter("turn-config"), run: importTURNConfig},
 		{label: "MinIO config", collection: "global_settings", table: "global_settings", filter: settingsFilter("minio-config"), run: importMinioConfig},
@@ -249,10 +248,6 @@ func importGlobalSetting[T any](ctx context.Context, source *mongo.Database, set
 	})
 }
 
-func importDefaultTenant(ctx context.Context, source *mongo.Database, store *db.Store) error {
-	return importGlobalSetting(ctx, source, "default-tenant", store.SetDefaultTenant)
-}
-
 func importStreamSettings(ctx context.Context, source *mongo.Database, store *db.Store) error {
 	return importGlobalSetting(ctx, source, "stream-settings", store.UpdateGlobalStreamSettings)
 }
@@ -320,7 +315,7 @@ func importCustomActions(ctx context.Context, source *mongo.Database, store *db.
 
 func importFavoriteActions(ctx context.Context, source *mongo.Database, store *db.Store) error {
 	return forEachDocument(ctx, source.Collection("user_favorite_actions"), nil, func(favorite models.UserFavoriteAction) error {
-		return store.ImportUserFavoriteAction(favorite.Username, favorite.Tenant, favorite.ActionID)
+		return store.ImportUserFavoriteAction(favorite.Username, favorite.ActionID)
 	})
 }
 
