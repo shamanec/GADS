@@ -29,7 +29,6 @@ import (
 
 	"GADS/common/db"
 	"GADS/common/models"
-	"GADS/hub/auth"
 )
 
 // The MongoDB database GADS kept its configuration and GridFS files in
@@ -79,8 +78,6 @@ func importSteps() []importStep {
 		{label: "Client credentials", collection: "client_credentials", table: "client_credentials", run: importClientCredentials},
 		{label: "Custom actions", collection: "custom_actions", table: "custom_actions", run: importCustomActions},
 		{label: "Favorite actions", collection: "user_favorite_actions", table: "user_favorite_actions", run: importFavoriteActions},
-		{label: "Secret keys", collection: "secret_keys", table: "secret_keys", run: importSecretKeys},
-		{label: "Secret key audit logs", collection: "secret_key_audit_logs", table: "secret_key_audit_logs", run: importSecretKeyAuditLogs},
 		{label: "Files", collection: "fs.files", table: "files", run: importFiles},
 	}
 }
@@ -316,20 +313,6 @@ func importCustomActions(ctx context.Context, source *mongo.Database, store *db.
 func importFavoriteActions(ctx context.Context, source *mongo.Database, store *db.Store) error {
 	return forEachDocument(ctx, source.Collection("user_favorite_actions"), nil, func(favorite models.UserFavoriteAction) error {
 		return store.ImportUserFavoriteAction(favorite.Username, favorite.ActionID)
-	})
-}
-
-func importSecretKeys(ctx context.Context, source *mongo.Database, store *db.Store) error {
-	secretStore := auth.NewSecretStore(store.SQL())
-	return forEachDocument(ctx, source.Collection("secret_keys"), nil, func(secretKey auth.SecretKey) error {
-		return secretStore.ImportSecretKey(&secretKey)
-	})
-}
-
-func importSecretKeyAuditLogs(ctx context.Context, source *mongo.Database, store *db.Store) error {
-	auditStore := auth.NewSecretKeyAuditStore(store.SQL())
-	return forEachDocument(ctx, source.Collection("secret_key_audit_logs"), nil, func(auditLog auth.SecretKeyAuditLog) error {
-		return auditStore.LogAction(&auditLog)
 	})
 }
 

@@ -51,7 +51,7 @@ Older GADS versions stored the hub data in MongoDB. The hub no longer connects t
 3. Run the import: `./GADS migrate-mongo --mongo-db=localhost:27017 --data-dir=./gads-data`
 4. Start the hub with the same `--data-dir` and without the `--mongo-db` flag.
 
-The import copies the configuration (devices, providers and their secrets, users, workspaces, settings, client credentials, custom actions, secret keys) and all uploaded files. Record and file ids are kept, so nothing has to be configured again. **Logs are not imported.**
+The import copies the configuration (devices, providers and their secrets, users, workspaces, settings, client credentials, custom actions) and all uploaded files. JWT secret keys are not imported - the hub now signs its tokens with a key it generates at startup. Record and file ids are kept, so nothing has to be configured again. **Logs are not imported.**
 
 At the end the command prints how many records it found in MongoDB and how many it imported for each table, and fails if they differ. MongoDB is only read, never changed, so you can keep it as a backup until you are satisfied with the upgrade.
 
@@ -80,9 +80,9 @@ A session ends when:
 - it is **not used for `--token-ttl`** (default 1 hour). This is the only thing that expires an actively working client - keep making requests and the session stays alive indefinitely
 - a **user session** reaches `--max-session-age` (default 24 hours) from the moment of login, no matter how much it is used. After that the user authenticates again. Set `--max-session-age=0` to remove this limit. **Client credentials sessions have no such limit** - the client holds a secret and could authenticate again at any time anyway
 - the user logs out (`POST /logout`), which drops the session immediately - the token stops working even though it is still correctly signed
-- **the hub restarts.** Sessions are held in memory only, so a restart ends all of them and everyone authenticates again
+- **the hub restarts.** Sessions are held in memory only, so a restart ends all of them and everyone authenticates again. The key tokens are signed with is also generated in memory at startup, so tokens from before a restart are refused outright
 
-Tokens issued by an external identity provider (validated through an origin secret key) have no session with the hub - they are valid for exactly as long as their own expiry says.
+The hub accepts only tokens it issued itself.
 
 In the UI this means you stay logged in while you work, and holding a device open on the device control page keeps your session alive even though that page makes no requests of its own. The existing 30 minute device inactivity timeout still applies there.
 

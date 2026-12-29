@@ -146,8 +146,8 @@ func (s *Store) Done() <-chan struct{} {
 	return s.done
 }
 
-// SQL returns the configuration database for packages that keep their own tables
-// in it (the JWT secret keys of `hub/auth`).
+// SQL returns the configuration database for direct queries, such as the record
+// counts the MongoDB importer checks.
 func (s *Store) SQL() *sql.DB {
 	return s.main
 }

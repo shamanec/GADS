@@ -19,17 +19,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// withTestSecretCache swaps in a secret cache with test keys so tokens can be signed
-func withTestSecretCache(t *testing.T) {
-	t.Helper()
-
-	previousCache := secretCache
-	secretCache = setupTestSecretCache()
-	t.Cleanup(func() {
-		secretCache = previousCache
-	})
-}
-
 // authedRequest runs a request carrying the given token through a router with
 // the authentication middleware in front of a trivial handler
 func authedRequest(t *testing.T, token string) *httptest.ResponseRecorder {
@@ -64,7 +53,6 @@ func sessionIDOf(t *testing.T, token string) string {
 func TestAuthMiddlewareAcceptsLiveSession(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
 	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
@@ -75,7 +63,6 @@ func TestAuthMiddlewareAcceptsLiveSession(t *testing.T) {
 func TestAuthMiddlewareKeepsSessionAliveWhileUsed(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
 	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
@@ -91,7 +78,6 @@ func TestAuthMiddlewareKeepsSessionAliveWhileUsed(t *testing.T) {
 func TestAuthMiddlewareRejectsIdleSession(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
 	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
@@ -104,7 +90,6 @@ func TestAuthMiddlewareRejectsIdleSession(t *testing.T) {
 func TestAuthMiddlewareRejectsSessionPastAbsoluteAge(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
 	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
@@ -116,7 +101,6 @@ func TestAuthMiddlewareRejectsSessionPastAbsoluteAge(t *testing.T) {
 func TestAuthMiddlewareRejectsTokenOfDeletedSession(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
 	token, err := GenerateJWT("testuser", "user", []string{"user"})
 	assert.NoError(t, err)
@@ -132,7 +116,6 @@ func TestAuthMiddlewareRejectsTokenOfDeletedSession(t *testing.T) {
 func TestAuthMiddlewareRejectsTokenWithoutSession(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
 	// A hub-issued token from before this hub started, e.g. one that survived a
 	// restart in someone's browser
@@ -148,9 +131,8 @@ func TestAuthMiddlewareRejectsTokenWithoutSession(t *testing.T) {
 func TestAuthMiddlewareKeepsClientCredentialsSessionPastAbsoluteAge(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
-	token, err := GenerateClientCredentialsJWT("gads_client_id", "testuser", "user", []string{"user"}, "")
+	token, err := GenerateClientCredentialsJWT("gads_client_id", "testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 	ageSession(t, sessionIDOf(t, token), 240*time.Hour, time.Minute)
 
@@ -160,7 +142,6 @@ func TestAuthMiddlewareKeepsClientCredentialsSessionPastAbsoluteAge(t *testing.T
 func TestAuthMiddlewareRejectsMissingToken(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -178,7 +159,6 @@ func TestAuthMiddlewareRejectsMissingToken(t *testing.T) {
 func TestSessionTokenExpiryBacksTheAbsoluteAge(t *testing.T) {
 	withTestLifetimes(t, time.Hour, 24*time.Hour)
 	withEmptySessions(t)
-	withTestSecretCache(t)
 
 	// A user token cannot outlive the session cap even if the store is bypassed
 	userToken, err := GenerateJWT("testuser", "user", []string{"user"})
@@ -191,7 +171,7 @@ func TestSessionTokenExpiryBacksTheAbsoluteAge(t *testing.T) {
 
 	// Sessions without an absolute age have nothing to put in `exp` - the
 	// session store is what ends them
-	clientToken, err := GenerateClientCredentialsJWT("gads_client_id", "testuser", "user", []string{"user"}, "")
+	clientToken, err := GenerateClientCredentialsJWT("gads_client_id", "testuser", "user", []string{"user"})
 	assert.NoError(t, err)
 	clientClaims, err := ValidateJWT(clientToken)
 	assert.NoError(t, err)

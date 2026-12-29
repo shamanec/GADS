@@ -13,7 +13,6 @@ import (
 	"GADS/common/api"
 	"GADS/common/db"
 	"GADS/common/models"
-	"GADS/hub/auth"
 	"errors"
 	"strconv"
 
@@ -201,29 +200,9 @@ func GetWorkspaces(c *gin.Context) {
 // @Security     BearerAuth
 // @Router       /workspaces [get]
 func GetUserWorkspaces(c *gin.Context) {
-	// Get JWT token from Authorization header
-	authHeader := c.GetHeader("Authorization")
-
-	var username string
-	var role string
-
-	if authHeader != "" {
-		// Extract token from Bearer format
-		tokenString, err := auth.ExtractTokenFromBearer(authHeader)
-		if err == nil {
-			// Get origin from request
-			origin := auth.GetOriginFromRequest(c)
-
-			// Get claims from token with origin
-			claims, err := auth.GetClaimsFromToken(tokenString, origin)
-			if err == nil {
-				username = claims.Username
-				role = claims.Role
-			}
-		}
-	}
-
-	// If we couldn't get the user info from JWT token, try the legacy session approach
+	// The auth middleware already validated the token and stored the user
+	username := c.GetString("username")
+	role := c.GetString("role")
 	if username == "" {
 		api.Unauthorized(c, "unauthorized")
 		return

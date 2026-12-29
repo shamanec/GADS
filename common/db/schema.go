@@ -103,29 +103,6 @@ var mainMigrations = []string{
 		PRIMARY KEY (username, action_id)
 	);
 	CREATE INDEX user_favorite_actions_action ON user_favorite_actions(action_id);
-
-	CREATE TABLE secret_keys (
-		id         TEXT PRIMARY KEY,
-		origin     TEXT NOT NULL,
-		is_default INTEGER NOT NULL DEFAULT 0,
-		disabled   INTEGER NOT NULL DEFAULT 0,
-		data       TEXT NOT NULL
-	);
-	CREATE INDEX secret_keys_origin ON secret_keys(origin, disabled);
-
-	CREATE TABLE secret_key_audit_logs (
-		id            TEXT PRIMARY KEY,
-		username      TEXT NOT NULL DEFAULT '',
-		origin        TEXT NOT NULL DEFAULT '',
-		action        TEXT NOT NULL DEFAULT '',
-		-- Unix milliseconds
-		timestamp     INTEGER NOT NULL,
-		-- Key values are never part of the JSON returned by the API, so they get their own columns
-		previous_key  TEXT,
-		new_key       TEXT,
-		data          TEXT NOT NULL
-	);
-	CREATE INDEX secret_key_audit_logs_timestamp ON secret_key_audit_logs(timestamp);
 	`,
 }
 

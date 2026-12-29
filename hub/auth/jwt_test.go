@@ -10,234 +10,98 @@
 package auth
 
 import (
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/stretchr/testify/assert"
-
-	"GADS/common/db"
+	"github.com/stretchr/testify/require"
 )
 
-// Mock implementation of SecretStore for testing
-type MockSecretStore struct {
-	keys map[string]*SecretKey
-}
+func TestGenerateAndValidateJWT(t *testing.T) {
+	token, err := GenerateJWT("testuser", "user", []string{"user"})
+	require.NoError(t, err)
+	require.NotEmpty(t, token)
 
-func NewMockSecretStore() *MockSecretStore {
-	return &MockSecretStore{
-		keys: make(map[string]*SecretKey),
-	}
-}
-
-func (m *MockSecretStore) AddSecretKey(secretKey *SecretKey, username, justification string) error {
-	secretKey.ID = db.NewID()
-	m.keys[secretKey.Origin] = secretKey
-	return nil
-}
-
-func (m *MockSecretStore) GetSecretKeyByOrigin(origin string) (*SecretKey, error) {
-	if key, exists := m.keys[origin]; exists {
-		return key, nil
-	}
-	return nil, ErrSecretKeyNotFound
-}
-
-func (m *MockSecretStore) GetDefaultSecretKey() (*SecretKey, error) {
-	for _, key := range m.keys {
-		if key.IsDefault {
-			return key, nil
-		}
-	}
-	return nil, ErrDefaultKeyNotFound
-}
-
-func (m *MockSecretStore) GetAllSecretKeys() ([]*SecretKey, error) {
-	var keys []*SecretKey
-	for _, key := range m.keys {
-		keys = append(keys, key)
-	}
-	return keys, nil
-}
-
-func (m *MockSecretStore) GetSecretKeyByID(id string) (*SecretKey, error) {
-	for _, key := range m.keys {
-		if key.ID == id {
-			return key, nil
-		}
-	}
-	return nil, ErrSecretKeyNotFound
-}
-
-func (m *MockSecretStore) UpdateSecretKey(secretKey *SecretKey, username, justification string) error {
-	m.keys[secretKey.Origin] = secretKey
-	return nil
-}
-
-func (m *MockSecretStore) DisableSecretKey(id string, username, justification string) error {
-	for _, key := range m.keys {
-		if key.ID == id {
-			if key.IsDefault {
-				return errors.New("cannot disable the default secret key")
-			}
-			key.Disabled = true
-			now := time.Now()
-			key.DisabledAt = &now
-			return nil
-		}
-	}
-	return ErrSecretKeyNotFound
-}
-
-func setupTestSecretCache() *SecretCache {
-	store := NewMockSecretStore()
-
-	// Add default key
-	store.AddSecretKey(&SecretKey{
-		Origin:    "default",
-		Key:       "default_secret_key",
-		IsDefault: true,
-	}, "system", "Test setup")
-
-	// Add web key
-	store.AddSecretKey(&SecretKey{
-		Origin:    "https://web.example.com",
-		Key:       "web_secret_key",
-		IsDefault: false,
-	}, "system", "Test setup")
-
-	// Add mobile key
-	store.AddSecretKey(&SecretKey{
-		Origin:    "mobile-app",
-		Key:       "mobile_secret_key",
-		IsDefault: false,
-	}, "system", "Test setup")
-
-	// Create and initialize cache
-	cache := NewSecretCache(store, time.Minute)
-	return cache
-}
-
-func TestGenerateAndValidateJWTWithMultipleKeys(t *testing.T) {
-	// Setup test environment
-	originalCache := secretCache
-	defer func() {
-		secretCache = originalCache
-	}()
-
-	secretCache = setupTestSecretCache()
-
-	// Test cases
-	testCases := []struct {
-		name          string
-		origin        string
-		expectSuccess bool
-	}{
-		{
-			name:          "Default Origin",
-			origin:        "default",
-			expectSuccess: true,
-		},
-		{
-			name:          "Web Origin",
-			origin:        "https://web.example.com",
-			expectSuccess: true,
-		},
-		{
-			name:          "Mobile Origin",
-			origin:        "mobile-app",
-			expectSuccess: true,
-		},
-		{
-			name:          "Unknown Origin",
-			origin:        "unknown-origin",
-			expectSuccess: true, // Should fallback to default key
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			// Generate token with specific origin
-			token, err := GenerateJWT("testuser", "user", []string{"user"}, tc.origin)
-			assert.NoError(t, err)
-			assert.NotEmpty(t, token)
-
-			// Validate token with same origin
-			claims, err := ValidateJWT(token, tc.origin)
-			if tc.expectSuccess {
-				assert.NoError(t, err)
-				assert.NotNil(t, claims)
-				assert.Equal(t, "testuser", claims.Username)
-				assert.Equal(t, "user", claims.Role)
-				assert.Equal(t, tc.origin, claims.Origin)
-			} else {
-				assert.Error(t, err)
-			}
-
-			// Validate token without specifying origin (should extract from claims)
-			claims, err = ValidateJWT(token)
-			if tc.expectSuccess {
-				assert.NoError(t, err)
-				assert.NotNil(t, claims)
-				assert.Equal(t, "testuser", claims.Username)
-			} else {
-				assert.Error(t, err)
-			}
-		})
-	}
-}
-
-func TestOriginClaimInToken(t *testing.T) {
-	// Setup test environment
-	originalCache := secretCache
-	defer func() {
-		secretCache = originalCache
-	}()
-
-	secretCache = setupTestSecretCache()
-
-	// Generate token with origin
-	origin := "https://web.example.com"
-	token, err := GenerateJWT("testuser", "user", []string{"user"}, origin)
-	assert.NoError(t, err)
-
-	// Parse token to verify origin is included in claims
-	parsedToken, err := jwt.ParseWithClaims(token, &JWTClaims{}, func(token *jwt.Token) (interface{}, error) {
-		return []byte("web_secret_key"), nil
-	})
-	assert.NoError(t, err)
-
-	// Check that origin claim exists
-	if claims, ok := parsedToken.Claims.(*JWTClaims); ok {
-		assert.Equal(t, origin, claims.Origin)
-	} else {
-		t.Fatal("Failed to parse claims")
-	}
-}
-
-func TestFallbackToDefaultKey(t *testing.T) {
-	// Setup test environment
-	originalCache := secretCache
-	defer func() {
-		secretCache = originalCache
-	}()
-
-	secretCache = setupTestSecretCache()
-
-	// Generate token with unknown origin
-	origin := "unknown-origin"
-	token, err := GenerateJWT("testuser", "user", []string{"user"}, origin)
-	assert.NoError(t, err)
-
-	// Validate token with unknown origin
-	claims, err := ValidateJWT(token, origin)
-	assert.NoError(t, err)
-	assert.NotNil(t, claims)
-
-	// This works because for unknown origins, we fallback to the default key
+	claims, err := ValidateJWT(token)
+	require.NoError(t, err)
 	assert.Equal(t, "testuser", claims.Username)
-	assert.Equal(t, origin, claims.Origin)
+	assert.Equal(t, "user", claims.Role)
+	assert.Equal(t, []string{"user"}, claims.Scope)
+	assert.Equal(t, TokenIssuer, claims.Issuer)
+	assert.NotEmpty(t, claims.SessionID)
+}
+
+func TestSigningKeyIsStable(t *testing.T) {
+	firstKey := getSigningKey()
+	assert.Len(t, firstKey, signingKeyLength)
+	assert.Equal(t, firstKey, getSigningKey())
+}
+
+// signTestToken signs arbitrary claims, so tests can build tokens the hub would not issue
+func signTestToken(t *testing.T, method jwt.SigningMethod, claims jwt.MapClaims, key any) string {
+	t.Helper()
+	tokenString, err := jwt.NewWithClaims(method, claims).SignedString(key)
+	require.NoError(t, err)
+	return tokenString
+}
+
+func TestValidateJWTRejectsForeignTokens(t *testing.T) {
+	validClaims := func() jwt.MapClaims {
+		return jwt.MapClaims{
+			"iss":      TokenIssuer,
+			"username": "testuser",
+			"role":     "admin",
+			"exp":      time.Now().Add(time.Hour).Unix(),
+		}
+	}
+
+	t.Run("signed with another key", func(t *testing.T) {
+		tokenString := signTestToken(t, jwt.SigningMethodHS256, validClaims(), []byte("some-other-key"))
+		_, err := ValidateJWT(tokenString)
+		assert.Error(t, err)
+	})
+
+	t.Run("issued by someone else", func(t *testing.T) {
+		claims := validClaims()
+		claims["iss"] = "https://auth.example.com"
+		tokenString := signTestToken(t, jwt.SigningMethodHS256, claims, getSigningKey())
+		_, err := ValidateJWT(tokenString)
+		assert.Error(t, err)
+	})
+
+	t.Run("without an issuer", func(t *testing.T) {
+		claims := validClaims()
+		delete(claims, "iss")
+		tokenString := signTestToken(t, jwt.SigningMethodHS256, claims, getSigningKey())
+		_, err := ValidateJWT(tokenString)
+		assert.Error(t, err)
+	})
+
+	t.Run("another HMAC algorithm", func(t *testing.T) {
+		tokenString := signTestToken(t, jwt.SigningMethodHS512, validClaims(), getSigningKey())
+		_, err := ValidateJWT(tokenString)
+		assert.Error(t, err)
+	})
+
+	t.Run("unsigned", func(t *testing.T) {
+		tokenString := signTestToken(t, jwt.SigningMethodNone, validClaims(), jwt.UnsafeAllowNoneSignatureType)
+		_, err := ValidateJWT(tokenString)
+		assert.Error(t, err)
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		claims := validClaims()
+		claims["exp"] = time.Now().Add(-time.Minute).Unix()
+		tokenString := signTestToken(t, jwt.SigningMethodHS256, claims, getSigningKey())
+		_, err := ValidateJWT(tokenString)
+		assert.Error(t, err)
+	})
+
+	t.Run("garbage", func(t *testing.T) {
+		_, err := ValidateJWT("not-a-token")
+		assert.Error(t, err)
+	})
 }
 
 func TestExtractTokenFromBearer(t *testing.T) {
@@ -286,157 +150,4 @@ func TestExtractTokenFromBearer(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestGetClaimsFromToken(t *testing.T) {
-	// Setup test environment
-	originalCache := secretCache
-	defer func() {
-		secretCache = originalCache
-	}()
-
-	secretCache = setupTestSecretCache()
-
-	// Generate token
-	origin := "https://web.example.com"
-	token, err := GenerateJWT("testuser", "user", []string{"user"}, origin)
-	assert.NoError(t, err)
-
-	// Test cases
-	testCases := []struct {
-		name        string
-		token       string
-		origin      string
-		expectError bool
-	}{
-		{
-			name:        "Valid Token With Origin",
-			token:       token,
-			origin:      origin,
-			expectError: false,
-		},
-		{
-			name:        "Valid Token Without Origin",
-			token:       token,
-			origin:      "",
-			expectError: false,
-		},
-		{
-			name:        "Empty Token",
-			token:       "",
-			origin:      origin,
-			expectError: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var claims *JWTClaims
-			var err error
-
-			if tc.origin != "" {
-				claims, err = GetClaimsFromToken(tc.token, tc.origin)
-			} else {
-				claims, err = GetClaimsFromToken(tc.token)
-			}
-
-			if tc.expectError {
-				assert.Error(t, err)
-				assert.Nil(t, claims)
-			} else {
-				assert.NoError(t, err)
-				assert.NotNil(t, claims)
-				assert.Equal(t, "testuser", claims.Username)
-			}
-		})
-	}
-}
-
-func TestSecretCache(t *testing.T) {
-	// Create mock store
-	store := NewMockSecretStore()
-
-	// Add default key
-	store.AddSecretKey(&SecretKey{
-		Origin:    "default",
-		Key:       "default_secret_key",
-		IsDefault: true,
-	}, "system", "Test setup")
-
-	// Create a secret cache
-	cache := NewSecretCache(store, time.Minute)
-
-	// Test GetKey for default key
-	key := cache.GetKey("unknown-origin")
-	assert.Equal(t, []byte("default_secret_key"), key)
-
-	// Test GetDefaultKey
-	key = cache.GetDefaultKey()
-	assert.Equal(t, []byte("default_secret_key"), key)
-
-	// Add a new key and test GetKey
-	store.AddSecretKey(&SecretKey{
-		Origin:    "test-origin",
-		Key:       "test_secret_key",
-		IsDefault: false,
-	}, "system", "Test setup")
-
-	// Refresh cache
-	cache.Refresh()
-
-	// Test GetKey for specific origin
-	key = cache.GetKey("test-origin")
-	assert.Equal(t, []byte("test_secret_key"), key)
-}
-
-func TestDynamicIdentifierClaims(t *testing.T) {
-	// Setup test environment
-	originalCache := secretCache
-	defer func() {
-		secretCache = originalCache
-	}()
-
-	store := NewMockSecretStore()
-
-	// Add a key with a custom user identifier claim
-	customKey := &SecretKey{
-		Origin:              "custom-origin",
-		Key:                 "custom_secret_key",
-		IsDefault:           false,
-		UserIdentifierClaim: "custom_user",
-	}
-	store.AddSecretKey(customKey, "system", "Test setup")
-
-	// Add default key
-	store.AddSecretKey(&SecretKey{
-		Origin:    "default",
-		Key:       "default_secret_key",
-		IsDefault: true,
-	}, "system", "Test setup")
-
-	// Initialize cache with our test store
-	secretCache = NewSecretCache(store, time.Minute)
-
-	// Create a token with custom claims
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":         "standard-subject",
-		"custom_user": "user-from-custom-claim",
-		"username":    "standard-username",
-		"role":        "user",
-		"scope":       []string{"user"},
-		"origin":      "custom-origin",
-		"exp":         time.Now().Add(time.Hour).Unix(),
-	})
-
-	// Sign the token with our key
-	tokenString, err := token.SignedString([]byte("custom_secret_key"))
-	assert.NoError(t, err)
-
-	// Validate and verify that custom claims are used
-	claims, err := ValidateJWT(tokenString, "custom-origin")
-	assert.NoError(t, err)
-	assert.NotNil(t, claims)
-
-	// Should use the custom identifier claim
-	assert.Equal(t, "user-from-custom-claim", claims.Username)
 }

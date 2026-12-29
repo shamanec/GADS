@@ -56,7 +56,6 @@ func OAuth2TokenEndpoint(c *gin.Context) {
 		}
 	}
 
-	origin := auth.GetOriginFromRequest(c)
 	store := db.GlobalStore
 
 	credential, err := clientcredentials.ValidateCredentials(
@@ -81,7 +80,7 @@ func OAuth2TokenEndpoint(c *gin.Context) {
 		userRole = user.Role
 	}
 
-	token, err := generateAccessToken(credential, origin, userRole)
+	token, err := generateAccessToken(credential, userRole)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.OAuthErrorResponse{Error: "server_error"})
 		return
@@ -98,13 +97,12 @@ func OAuth2TokenEndpoint(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func generateAccessToken(credential *models.ClientCredentials, origin string, userRole string) (string, error) {
+func generateAccessToken(credential *models.ClientCredentials, userRole string) (string, error) {
 	token, err := auth.GenerateClientCredentialsJWT(
 		credential.ClientID,
 		credential.UserID,
 		userRole,
 		[]string{userRole},
-		origin,
 	)
 	if err != nil {
 		return "", err

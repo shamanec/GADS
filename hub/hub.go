@@ -30,7 +30,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"log/slog"
 
@@ -132,14 +131,6 @@ func StartHub(flags *pflag.FlagSet, appVersion string, uiFiles fs.FS, resourceFi
 	err := db.GlobalStore.EnsureDevicesHaveStreamType()
 	if err != nil {
 		fmt.Println("Failed updating device stream types " + err.Error())
-	}
-
-	// Initialize the secret key cache
-	secretStore := auth.NewSecretStore(db.GlobalStore.SQL())
-	err = auth.InitSecretCache(secretStore, 5*time.Minute)
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to initialize secret key cache: %v", err))
-		os.Exit(1)
 	}
 
 	devices.InitHubDevicesData()

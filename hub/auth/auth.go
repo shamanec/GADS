@@ -16,12 +16,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v4"
 )
 
 type AuthCreds struct {
@@ -32,69 +30,6 @@ type AuthCreds struct {
 type ChangePasswordCreds struct {
 	CurrentPassword string `json:"current_password"`
 	NewPassword     string `json:"new_password"`
-}
-
-// GetOriginFromRequest extracts the origin from request headers
-func GetOriginFromRequest(c *gin.Context) string {
-	// Try to get from Origin header first (standard for CORS)
-	origin := c.GetHeader("Origin")
-	if origin != "" {
-		return normalizeOrigin(origin)
-	}
-
-	// Try Referer header next
-	referer := c.GetHeader("Referer")
-	if referer != "" {
-		// Extract only the origin part from the Referer URL
-		return extractOriginFromURL(referer)
-	}
-
-	// Try X-Origin custom header (might be set by proxies or clients)
-	xorigin := c.GetHeader("X-Origin")
-	if xorigin != "" {
-		return normalizeOrigin(xorigin)
-	}
-
-	// Default to blank origin
-	return ""
-}
-
-// extractOriginFromURL parses a full URL and returns only the origin part (scheme + host + port)
-func extractOriginFromURL(urlStr string) string {
-	parsedURL, err := url.Parse(urlStr)
-	if err != nil {
-		// If parsing fails, return the original string
-		return urlStr
-	}
-
-	// Ensure we have a scheme for URL construction
-	scheme := parsedURL.Scheme
-	if scheme == "" {
-		scheme = "http"
-	}
-
-	// Return scheme + host (which includes port if specified)
-	return scheme + "://" + parsedURL.Host
-}
-
-// normalizeOrigin ensures the origin has the correct format
-func normalizeOrigin(origin string) string {
-	// If it's already a valid URL, just extract the origin part
-	if strings.HasPrefix(origin, "http://") || strings.HasPrefix(origin, "https://") {
-		return extractOriginFromURL(origin)
-	}
-
-	// If it looks like just a hostname or hostname:port
-	if !strings.Contains(origin, "://") {
-		// Check if it has a port number
-		if strings.Contains(origin, ":") || strings.Count(origin, ".") >= 1 {
-			// Assume it's a hostname or IP with optional port
-			return "http://" + origin
-		}
-	}
-
-	// Return as is if it doesn't match any pattern
-	return origin
 }
 
 // LoginHandler godoc
@@ -139,13 +74,10 @@ func LoginHandler(c *gin.Context) {
 		scopes = append(scopes, "admin")
 	}
 
-	// Get the request origin
-	origin := GetOriginFromRequest(c)
-
 	// Start a session and generate the token for it. Every request slides the
 	// session forward, so the reported validity is an inactivity window rather
 	// than a limit on how long the client can keep working
-	token, err := GenerateJWT(user.Username, user.Role, scopes, origin)
+	token, err := GenerateJWT(user.Username, user.Role, scopes)
 	if err != nil {
 		api.InternalError(c, "Failed to generate token")
 		return
@@ -287,65 +219,10 @@ func GetUserInfoHandler(c *gin.Context) {
 		return
 	}
 
-	// Get the request origin
-	origin := GetOriginFromRequest(c)
-
-	// Validate JWT token with the origin (struct claims)
-	claims, err := ValidateJWT(tokenString, origin)
+	claims, err := ValidateJWT(tokenString)
 	if err != nil {
 		api.Unauthorized(c, "invalid or expired token")
 		return
-	}
-
-	// Parse token as MapClaims para acessar claims customizadas
-	parsedToken, _, err := new(jwt.Parser).ParseUnverified(tokenString, jwt.MapClaims{})
-	var mapClaims jwt.MapClaims
-	if err == nil {
-		if mc, ok := parsedToken.Claims.(jwt.MapClaims); ok {
-			mapClaims = mc
-		}
-	}
-
-	// Get the secret key for the origin to know which claim to use
-	var userIdentifier string
-	var userIdentifierClaim string
-	store := GetSecretCache().store
-	if store != nil {
-		secretKey, err := store.GetSecretKeyByOrigin(origin)
-		if err != nil {
-			// fallback to default
-			secretKey, _ = store.GetDefaultSecretKey()
-		}
-		if secretKey != nil && secretKey.UserIdentifierClaim != "" {
-			userIdentifierClaim = secretKey.UserIdentifierClaim
-		}
-	}
-
-	// Get the user identifier from the claim
-	if userIdentifierClaim != "" && mapClaims != nil {
-		if val, ok := mapClaims[userIdentifierClaim]; ok {
-			if s, ok := val.(string); ok {
-				userIdentifier = s
-			} else {
-				userIdentifier = "" // ou fmt.Sprintf("%v", val)
-			}
-		} else {
-			// fallback para struct claims
-			switch userIdentifierClaim {
-			case "sub":
-				userIdentifier = claims.Subject
-			case "username":
-				userIdentifier = claims.Username
-			case "userName":
-				userIdentifier = claims.Username
-			case "email":
-				userIdentifier = claims.Username // ou claims.Email se existir
-			default:
-				userIdentifier = claims.Username
-			}
-		}
-	} else {
-		userIdentifier = claims.Username
 	}
 
 	// Define default role if not set
@@ -362,21 +239,20 @@ func GetUserInfoHandler(c *gin.Context) {
 
 	// Return user information from claims
 	api.OK(c, "", models.UserInfoResponse{
-		Username:            userIdentifier,
-		Role:                role,
-		Scopes:              scopes,
-		UserIdentifierClaim: userIdentifierClaim,
+		Username: claims.Username,
+		Role:     role,
+		Scopes:   scopes,
 	})
 }
 
 // GetClaimsFromRequest extracts a JWT token from the Authorization header or the
-// "token" query parameter, validates it against the request origin, and returns
-// the parsed claims. The query parameter may arrive with or without a "Bearer "
-// prefix (e.g. from WebSocket URLs) — both forms are handled.
+// "token" query parameter, validates it, and returns the parsed claims. The query
+// parameter may arrive with or without a "Bearer " prefix (e.g. from WebSocket
+// URLs) — both forms are handled.
 //
-// For tokens the hub issued this is also where the session behind the token is
-// checked and slid forward, so every endpoint resolving claims from a request
-// keeps the session alive and refuses a token whose session is gone.
+// This is also where the session behind the token is checked and slid forward,
+// so every endpoint resolving claims from a request keeps the session alive and
+// refuses a token whose session is gone.
 func GetClaimsFromRequest(c *gin.Context) (*JWTClaims, error) {
 	var tokenString string
 
@@ -398,18 +274,13 @@ func GetClaimsFromRequest(c *gin.Context) (*JWTClaims, error) {
 		return nil, errors.New("no token provided")
 	}
 
-	origin := GetOriginFromRequest(c)
-	claims, err := ValidateJWT(tokenString, origin)
+	claims, err := ValidateJWT(tokenString)
 	if err != nil {
 		return nil, err
 	}
 
-	// Tokens from another issuer are not backed by a session - they are valid
-	// for as long as their own expiry says
-	if claims.Issuer == TokenIssuer {
-		if _, err := TouchSession(claims.SessionID); err != nil {
-			return nil, err
-		}
+	if _, err := TouchSession(claims.SessionID); err != nil {
+		return nil, err
 	}
 
 	return claims, nil
@@ -446,7 +317,6 @@ func AuthMiddleware() gin.HandlerFunc {
 		// Store user information in context for later use
 		c.Set("username", claims.Username)
 		c.Set("role", claims.Role)
-		c.Set("origin", claims.Origin) // Store origin in context
 
 		// Continue execution
 		c.Next()

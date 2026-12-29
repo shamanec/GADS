@@ -70,14 +70,8 @@ func BenchmarkTouchSessionParallel(b *testing.B) {
 }
 
 // BenchmarkValidateJWT measures the token validation the session check sits
-// behind, for comparison. Note this runs against an in-memory secret store -
-// the real one reads the secret key from MongoDB on every call
+// behind, for comparison
 func BenchmarkValidateJWT(b *testing.B) {
-	previousCache := secretCache
-	secretCache = setupTestSecretCache()
-	b.Cleanup(func() {
-		secretCache = previousCache
-	})
 	benchmarkSessions(b, 1)
 
 	token, err := GenerateJWT("bench-user", "user", []string{"user"})

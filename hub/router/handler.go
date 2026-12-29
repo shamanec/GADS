@@ -171,14 +171,6 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 	authGroup.DELETE("/admin/workspaces/:id", DeleteWorkspace)
 	authGroup.GET("/admin/workspaces", GetWorkspaces)
 	authGroup.GET("/workspaces", GetUserWorkspaces)
-	// Secret Keys endpoints
-	authGroup.GET("/admin/secret-keys", GetSecretKeys)
-	authGroup.POST("/admin/secret-keys", AddSecretKey)
-	authGroup.PUT("/admin/secret-keys/:id", UpdateSecretKey)
-	authGroup.DELETE("/admin/secret-keys/:id", DisableSecretKey)
-	// Secret Keys Audit History endpoints
-	authGroup.GET("/admin/secret-keys/history", GetSecretKeyHistory)
-	authGroup.GET("/admin/secret-keys/history/:id", GetSecretKeyHistoryByID)
 	// Client Credentials endpoints
 	authGroup.POST("/client-credentials", CreateClientCredential)
 	authGroup.GET("/client-credentials", ListClientCredentials)

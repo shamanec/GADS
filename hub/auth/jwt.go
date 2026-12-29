@@ -10,37 +10,27 @@
 package auth
 
 import (
-	"crypto/rsa"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"sync"
-	"time"
 
 	"github.com/golang-jwt/jwt/v4"
 )
 
-// RSA key pair structure for RS256 signature
+// signingKeyLength is the size in bytes of the HS256 key tokens are signed with
+const signingKeyLength = 32
+
+// The key the hub signs and validates its tokens with. It lives only in memory:
+// every token is bound to a session and sessions are in memory too, so a hub
+// restart invalidates all tokens anyway and there is nothing worth persisting
 var (
-	signKey   *rsa.PrivateKey
-	verifyKey *rsa.PublicKey
+	signingKey     []byte
+	signingKeyOnce sync.Once
 )
 
-// Global cache instance with mutex for initialization
-var (
-	secretCache     *SecretCache
-	secretCacheMu   sync.Mutex
-	secretCacheInit bool
-)
-
-// Error definitions
-var (
-	ErrSecretCacheNotInitialized = errors.New("secret cache is not initialized")
-	ErrDefaultKeyRequired        = errors.New("default secret key is required but not available")
-)
-
-// TokenIssuer is the `iss` claim stamped on every token the hub issues itself.
-// Only those tokens are backed by a session - tokens from another issuer (e.g.
-// an external identity provider validated with an origin secret key) are taken
-// at face value for as long as their own expiry says.
+// TokenIssuer is the `iss` claim stamped on every token the hub issues. Tokens
+// from any other issuer are refused.
 const TokenIssuer = "gads"
 
 // JWTClaims defines the structure of claims in the JWT token
@@ -49,95 +39,43 @@ type JWTClaims struct {
 	Username string   `json:"username"`
 	Role     string   `json:"role"`
 	Scope    []string `json:"scope"`
-	Origin   string   `json:"origin,omitempty"` // Added origin claim
 	// SessionID points at the session this token was issued for. The session is
 	// what decides whether the token still works - see session.go
 	SessionID string `json:"sid,omitempty"`
 }
 
-// InitSecretCache initializes the secret cache with the database store
-func InitSecretCache(store *SecretStore, refreshInterval time.Duration) error {
-	secretCacheMu.Lock()
-	defer secretCacheMu.Unlock()
-
-	if !secretCacheInit {
-		secretCache = NewSecretCache(store, refreshInterval)
-
-		// Make sure we have a default key (the cache will handle creating one if needed)
-		err := secretCache.Refresh()
-		if err != nil {
-			return err
+// getSigningKey returns the hub's signing key, generating it on first use
+func getSigningKey() []byte {
+	signingKeyOnce.Do(func() {
+		key := make([]byte, signingKeyLength)
+		if _, err := rand.Read(key); err != nil {
+			// crypto/rand never fails on supported platforms - if it does, nothing
+			// security related can work, so there is no sensible way to continue
+			panic(fmt.Sprintf("failed to generate the JWT signing key - %s", err))
 		}
+		signingKey = key
+	})
 
-		// Verify that we have a default key
-		if secretCache.GetDefaultKey() == nil {
-			return ErrDefaultKeyRequired
-		}
-
-		secretCacheInit = true
-	}
-
-	return nil
-}
-
-// GetSecretCache returns the global secret cache instance
-func GetSecretCache() *SecretCache {
-	secretCacheMu.Lock()
-	defer secretCacheMu.Unlock()
-
-	return secretCache
-}
-
-// getSecretKeyForOrigin returns the secret key for the given origin
-func getSecretKeyForOrigin(origin string) ([]byte, error) {
-	if secretCache == nil {
-		return nil, ErrSecretCacheNotInitialized
-	}
-
-	key := secretCache.GetKey(origin)
-	if key == nil {
-		return nil, errors.New("no key found for origin: " + origin)
-	}
-
-	return key, nil
-}
-
-// getDefaultSecretKey returns the default secret key
-func getDefaultSecretKey() ([]byte, error) {
-	if secretCache == nil {
-		return nil, ErrSecretCacheNotInitialized
-	}
-
-	key := secretCache.GetDefaultKey()
-	if key == nil {
-		return nil, ErrDefaultKeyRequired
-	}
-
-	return key, nil
+	return signingKey
 }
 
 // GenerateJWT starts a user session and returns a token for it. The token stops
 // working as soon as that session is gone, so its own expiry is only a backstop
 // for the absolute session age
-func GenerateJWT(username, role string, scope []string, origin ...string) (string, error) {
-	originValue := ""
-	if len(origin) > 0 && origin[0] != "" {
-		originValue = origin[0]
-	}
-
-	return generateSessionJWT(CreateSession(username, ""), role, scope, originValue)
+func GenerateJWT(username, role string, scope []string) (string, error) {
+	return generateSessionJWT(CreateSession(username, ""), role, scope)
 }
 
 // GenerateClientCredentialsJWT starts a session for a machine client authenticated
 // through the OAuth2 client credentials flow and returns a token for it. Those
 // sessions have no absolute age limit - the client holds a secret and could
 // authenticate again at any time anyway
-func GenerateClientCredentialsJWT(clientID, username, role string, scope []string, origin string) (string, error) {
-	return generateSessionJWT(CreateSession(username, clientID), role, scope, origin)
+func GenerateClientCredentialsJWT(clientID, username, role string, scope []string) (string, error) {
+	return generateSessionJWT(CreateSession(username, clientID), role, scope)
 }
 
 // generateSessionJWT signs a token bound to a session
-func generateSessionJWT(session *Session, role string, scope []string, origin string) (string, error) {
+func generateSessionJWT(session *Session, role string, scope []string) (string, error) {
 	claims := JWTClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   session.Username,
@@ -148,11 +86,10 @@ func generateSessionJWT(session *Session, role string, scope []string, origin st
 		Username:  session.Username,
 		Role:      role,
 		Scope:     scope,
-		Origin:    origin,
 		SessionID: session.ID,
 	}
 
-	return signClaims(claims)
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(getSigningKey())
 }
 
 // sessionTokenExpiry returns the `exp` claim for a session token. The session is
@@ -167,137 +104,28 @@ func sessionTokenExpiry(session *Session) *jwt.NumericDate {
 	return jwt.NewNumericDate(session.AuthTime.Add(maxAge))
 }
 
-// signClaims signs the claims with the secret key of their origin, falling back
-// to the default key when the origin has none
-func signClaims(claims JWTClaims) (string, error) {
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-
-	var secretKey []byte
-	var err error
-
-	if claims.Origin != "" {
-		secretKey, err = getSecretKeyForOrigin(claims.Origin)
-		if err != nil {
-			// If we can't get a key for the specific origin, try the default
-			secretKey, err = getDefaultSecretKey()
-			if err != nil {
-				return "", err
-			}
+// ValidateJWT checks that the token was signed by this hub and returns its claims.
+// It does not look at the session behind the token - see GetClaimsFromRequest
+func ValidateJWT(tokenString string) (*JWTClaims, error) {
+	token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, func(token *jwt.Token) (any, error) {
+		// Only accept the algorithm the hub signs with, so a token cannot pick
+		// another one (e.g. `none`) to get around the signature check
+		if token.Method != jwt.SigningMethodHS256 {
+			return nil, errors.New("invalid signing method")
 		}
-	} else {
-		secretKey, err = getDefaultSecretKey()
-		if err != nil {
-			return "", err
-		}
-	}
-
-	tokenString, err := token.SignedString(secretKey)
-	if err != nil {
-		return "", err
-	}
-
-	return tokenString, nil
-}
-
-// ValidateJWT validates a JWT token using the appropriate secret key and returns its claims
-func ValidateJWT(tokenString string, origin ...string) (*JWTClaims, error) {
-	var keyFunc jwt.Keyfunc
-	var usedOrigin string
-
-	// Set up the key function based on whether we're using origin-specific keys
-	if len(origin) > 0 && origin[0] != "" {
-		usedOrigin = origin[0]
-		keyFunc = func(token *jwt.Token) (interface{}, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, errors.New("invalid signing method")
-			}
-
-			secretKey, err := getSecretKeyForOrigin(usedOrigin)
-			if err != nil {
-				// Try default key if origin-specific key not found
-				secretKey, err = getDefaultSecretKey()
-				if err != nil {
-					return nil, err
-				}
-			}
-			return secretKey, nil
-		}
-	} else {
-		keyFunc = func(token *jwt.Token) (interface{}, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, errors.New("invalid signing method")
-			}
-
-			// Try to get the origin from claims
-			if claims, ok := token.Claims.(*JWTClaims); ok && claims.Origin != "" {
-				usedOrigin = claims.Origin
-				secretKey, err := getSecretKeyForOrigin(claims.Origin)
-				if err == nil {
-					return secretKey, nil
-				}
-				// If key for origin not found, continue to use default
-			}
-
-			// Fallback to default key
-			secretKey, err := getDefaultSecretKey()
-			if err != nil {
-				return nil, err
-			}
-			return secretKey, nil
-		}
-	}
-
-	token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, keyFunc)
+		return getSigningKey(), nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	if !token.Valid {
+	claims, ok := token.Claims.(*JWTClaims)
+	if !ok || !token.Valid {
 		return nil, errors.New("invalid token")
 	}
 
-	claims, ok := token.Claims.(*JWTClaims)
-	if !ok {
-		return nil, errors.New("invalid claims")
-	}
-
-	// Parse token as MapClaims to access custom claims
-	parsedToken, _, err := new(jwt.Parser).ParseUnverified(tokenString, jwt.MapClaims{})
-	var mapClaims jwt.MapClaims
-	if err == nil {
-		if mc, ok := parsedToken.Claims.(jwt.MapClaims); ok {
-			mapClaims = mc
-		}
-	}
-
-	// Get the secret key from the origin to know which claim to use
-	var userIdentifierClaim string
-	store := GetSecretCache().store
-	if store != nil {
-		secretKey, err := store.GetSecretKeyByOrigin(usedOrigin)
-		if err != nil {
-			// fallback to default
-			secretKey, _ = store.GetDefaultSecretKey()
-		}
-		if secretKey != nil && secretKey.UserIdentifierClaim != "" {
-			userIdentifierClaim = secretKey.UserIdentifierClaim
-		}
-	}
-
-	// Get the correct claim value for username (dynamic)
-	if userIdentifierClaim != "" && mapClaims != nil {
-		if val, ok := mapClaims[userIdentifierClaim]; ok {
-			if s, ok := val.(string); ok {
-				claims.Username = s
-			} else {
-				claims.Username = ""
-			}
-		} else {
-			switch userIdentifierClaim {
-			case "sub":
-				claims.Username = claims.Subject
-			}
-		}
+	if claims.Issuer != TokenIssuer {
+		return nil, errors.New("token was not issued by GADS")
 	}
 
 	return claims, nil
@@ -309,14 +137,4 @@ func ExtractTokenFromBearer(authHeader string) (string, error) {
 		return "", errors.New("invalid Authorization header format")
 	}
 	return authHeader[7:], nil
-}
-
-// GetClaimsFromToken is a utility function that extracts the claims from a JWT token
-func GetClaimsFromToken(token string, origin ...string) (*JWTClaims, error) {
-	if token == "" {
-		return nil, errors.New("empty token provided")
-	}
-
-	// Validate the token and get the claims
-	return ValidateJWT(token, origin...)
 }
