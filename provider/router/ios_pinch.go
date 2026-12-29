@@ -47,8 +47,8 @@ func pinchSpec(request models.PinchData, screenWidth, screenHeight int) hid.Pinc
 	return spec
 }
 
-// DevicePinch performs a two-finger pinch, rotation or both on an iOS device that is
-// controlled through CoreDevice HID. See models.PinchData for the request body.
+// DevicePinch performs a two-finger pinch, rotation or both on an iOS device through
+// CoreDevice HID. See models.PinchData for the request body.
 func DevicePinch(c *gin.Context) {
 	udid := c.Param("udid")
 	platDev, ok := devices.DevManager.Get(udid)
@@ -61,9 +61,9 @@ func DevicePinch(c *gin.Context) {
 		api.BadRequest(c, fmt.Sprintf("Failed to decode the pinch request - %s", err))
 		return
 	}
-	iosDev, usesHID := hidControlDevice(platDev)
-	if !usesHID {
-		api.BadRequest(c, "Pinch and rotate are only supported on iOS devices controlled through CoreDevice HID")
+	iosDev, isIOSDevice := platDev.(*devices.IOSDevice)
+	if !isIOSDevice {
+		api.BadRequest(c, "Pinch and rotate are only supported on iOS devices")
 		return
 	}
 

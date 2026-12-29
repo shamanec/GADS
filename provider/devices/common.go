@@ -71,7 +71,6 @@ func syncDevicesFromHub() {
 
 	var devicesToRemove []string
 	var devicesToReset []string
-	var devicesToResetForControlMethod []string
 
 	allDevs := DevManager.All()
 	for _, platDev := range allDevs {
@@ -107,19 +106,8 @@ func syncDevicesFromHub() {
 		if dbDevice.WorkspaceID != updatedDevice.WorkspaceID {
 			dbDevice.WorkspaceID = updatedDevice.WorkspaceID
 		}
-		// The interaction method is read on every remote control action, so a change
-		// normally applies right away without reprovisioning the device. The exception
-		// is a change that decides whether WebDriverAgent runs on the device at all
-		// (iOS 18+ on a provider without Appium servers) - WebDriverAgent is installed
-		// and started only during setup, so that device has to be set up again
-		if dbDevice.InteractionMethod != updatedDevice.InteractionMethod {
-			iosDevice, isIOSDevice := platDev.(*IOSDevice)
-			usedWebDriverAgent := isIOSDevice && iosDevice.UsesWebDriverAgent()
-			dbDevice.InteractionMethod = updatedDevice.InteractionMethod
-			if isIOSDevice && iosDevice.UsesWebDriverAgent() != usedWebDriverAgent {
-				devicesToResetForControlMethod = append(devicesToResetForControlMethod, udid)
-			}
-		}
+		// The stream type also decides whether an iOS device runs WebDriverAgent (it
+		// produces the MJPEG stream), so a change to it is applied by reprovisioning
 		if applySetupTimeConfig(dbDevice, updatedDevice) {
 			devicesToReset = append(devicesToReset, udid)
 		}
@@ -136,11 +124,6 @@ func syncDevicesFromHub() {
 	for _, udid := range devicesToReset {
 		if platDev, ok := DevManager.Get(udid); ok {
 			platDev.Reset("Stream configuration changed, reprovisioning device")
-		}
-	}
-	for _, udid := range devicesToResetForControlMethod {
-		if platDev, ok := DevManager.Get(udid); ok {
-			platDev.Reset("Remote control method changed, reprovisioning device with or without WebDriverAgent")
 		}
 	}
 	for _, udid := range devicesToRemove {

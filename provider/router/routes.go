@@ -222,10 +222,6 @@ func GetProviderData(c *gin.Context) {
 	api.OK(c, "Successfully retrieved provider data", providerData)
 }
 
-type WdaOrientationResponse struct {
-	Orientation string `json:"value"`
-}
-
 // DeviceInfoResponse is the composite response for the DeviceInfo endpoint,
 // combining DB fields with all runtime state from the provider.
 type DeviceInfoResponse struct {
@@ -246,9 +242,6 @@ type DeviceInfoResponse struct {
 	CurrentRotation      string              `json:"current_rotation"`
 	SupportedStreamTypes []models.StreamType `json:"supported_stream_types"`
 	InstalledApps        []string            `json:"installed_apps"`
-	// UsesHIDControl is true when the remote control actions of an iOS device actually
-	// go through CoreDevice HID - the configured interaction method is only a request
-	UsesHIDControl bool `json:"uses_hid_control"`
 }
 
 func DeviceInfo(c *gin.Context) {
@@ -289,39 +282,18 @@ func DeviceInfo(c *gin.Context) {
 	}
 
 	switch platDev.GetOS() {
-	case "android":
+	case "android", "ios":
+		if platDev.GetOS() == "ios" {
+			// iOS reads its rotation from WebDriverAgent - without it, or when the read
+			// fails, the device is reported as portrait
+			resp.CurrentRotation = "portrait"
+		}
 		if rc, rcOk := platDev.(devices.RemoteControllable); rcOk {
 			rotation, err := rc.GetCurrentRotation()
 			if err == nil {
 				resp.CurrentRotation = rotation
 			}
 		}
-	case "ios":
-		_, resp.UsesHIDControl = hidControlDevice(platDev)
-
-		if iosDev, isIOSDevice := platDev.(*devices.IOSDevice); isIOSDevice && !iosDev.UsesWebDriverAgent() {
-			// The orientation is only known to WebDriverAgent
-			resp.CurrentRotation = "portrait"
-			break
-		}
-
-		wdaResp, err := wdaRequest(platDev, http.MethodGet, "orientation", nil)
-		if err != nil {
-			resp.CurrentRotation = "portrait"
-			api.OK(c, "", resp)
-			return
-		}
-		defer wdaResp.Body.Close()
-
-		responseBody, _ := io.ReadAll(wdaResp.Body)
-		var responseJson WdaOrientationResponse
-		err = json.Unmarshal(responseBody, &responseJson)
-		if err != nil {
-			resp.CurrentRotation = "portrait"
-			api.OK(c, "", resp)
-			return
-		}
-		resp.CurrentRotation = strings.ToLower(responseJson.Orientation)
 	}
 
 	api.OK(c, "Successfully retrieved device info", resp)

@@ -16,40 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"GADS/common/models"
-
-	"github.com/Masterminds/semver"
 	"github.com/danielpaulus/go-ios/ios"
 )
-
-func TestHIDControlUsable(t *testing.T) {
-	tests := []struct {
-		name              string
-		interactionMethod string
-		osVersion         *semver.Version
-		supportsRSD       bool
-		wantUsable        bool
-	}{
-		{"hid on iOS 18 with tunnel", models.InteractionMethodHID, semver.MustParse("18.0.0"), true, true},
-		{"hid on iOS 26 with tunnel", models.InteractionMethodHID, semver.MustParse("26.1.0"), true, true},
-		{"wda selected", models.InteractionMethodWDA, semver.MustParse("18.0.0"), true, false},
-		{"nothing selected", "", semver.MustParse("18.0.0"), true, false},
-		{"hid below iOS 18", models.InteractionMethodHID, semver.MustParse("17.6.1"), true, false},
-		{"hid without tunnel", models.InteractionMethodHID, semver.MustParse("18.0.0"), false, false},
-		{"hid with unknown version", models.InteractionMethodHID, nil, true, false},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			usable, unusableReason := hidControlUsable(test.interactionMethod, test.osVersion, test.supportsRSD)
-			if usable != test.wantUsable {
-				t.Fatalf("usable = %v, want %v", usable, test.wantUsable)
-			}
-			if usable == (unusableReason != "") {
-				t.Fatalf("usable = %v but reason = %q", usable, unusableReason)
-			}
-		})
-	}
-}
 
 func TestHIDTypeOperations(t *testing.T) {
 	longRun := strings.Repeat("a", hidMaximumTypedCharacters+1)

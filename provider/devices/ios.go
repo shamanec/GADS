@@ -32,7 +32,6 @@ import (
 	"GADS/provider/logger"
 	"GADS/provider/providerutil"
 
-	"github.com/Masterminds/semver"
 	"github.com/danielpaulus/go-ios/ios"
 	"github.com/danielpaulus/go-ios/ios/forward"
 	"github.com/danielpaulus/go-ios/ios/imagemounter"
@@ -53,9 +52,8 @@ type IOSDevice struct {
 	GadsAppPort      string          // host port for the GADS app HTTP server (device port 7777)
 	gadsAppMutex     sync.Mutex      // serializes file uploads through the GADS app, each one opens and closes the app
 	TunnelPort       string          // host port reserved for the go-ios userspace tunnel
-	WDASessionID     string          // current WebDriverAgent session ID
 	GoIOSDeviceEntry ios.DeviceEntry // go-ios library device entry for USB communication
-	GoIOSTunnel      tunnel.Tunnel   // userspace tunnel for iOS 17.4+
+	GoIOSTunnel      tunnel.Tunnel   // userspace tunnel to the device RemoteXPC services
 	WdaReadyChan     chan bool       // signals WebDriverAgent is up after start
 
 	controllersMutex     sync.Mutex               // guards the lazy creation of the controllers below
@@ -68,7 +66,6 @@ type IOSDevice struct {
 func (d *IOSDevice) GetStreamPort() string    { return d.StreamPort }
 func (d *IOSDevice) GetWDAPort() string       { return d.WDAPort }
 func (d *IOSDevice) GetWDAStreamPort() string { return d.WDAStreamPort }
-func (d *IOSDevice) GetWDASessionID() string  { return d.WDASessionID }
 
 // Setup runs the full iOS device provisioning sequence.
 func (d *IOSDevice) Setup() (retErr error) {
@@ -109,7 +106,9 @@ func (d *IOSDevice) Setup() (retErr error) {
 	if err := d.refreshOSVersion(); err != nil {
 		return resetWithError(d, "read the OS version", err)
 	}
-	// Needs the OS version read above: it decides whether the device runs WebDriverAgent
+	if err := d.checkSupportedIOSVersion(); err != nil {
+		return err // already reset inside
+	}
 	if err := d.checkWebDriverAgentRequirements(); err != nil {
 		return err // already reset inside
 	}
@@ -122,11 +121,9 @@ func (d *IOSDevice) Setup() (retErr error) {
 	if err := d.getDeviceInfoAndScreenSize(); err != nil {
 		return err // already reset inside
 	}
-	if err := d.setupTunnelIfNeeded(); err != nil {
+	if err := d.setupTunnel(); err != nil {
 		return err // already reset inside
 	}
-
-	d.logInteractionMethod()
 
 	if err := d.allocateAndForwardPorts(); err != nil {
 		return resetWithError(d, "allocate or forward ports", err)
@@ -191,16 +188,30 @@ func (d *IOSDevice) refreshOSVersion() error {
 	return nil
 }
 
-func (d *IOSDevice) checkDeveloperMode() error {
-	if d.SemVer.Major() < 16 {
+// minimumSupportedIOSMajor is the oldest iOS major version GADS supports. Remote
+// control goes through CoreDevice HID, which delivers input only from iOS 18 - below
+// it the device drops button events silently and kills the touch service on any request.
+const minimumSupportedIOSMajor = 18
+
+// checkSupportedIOSVersion fails the setup of a device below the supported iOS
+// version, with a reset reason that tells the admin what to do.
+func (d *IOSDevice) checkSupportedIOSVersion() error {
+	if d.SemVer.Major() >= minimumSupportedIOSMajor {
 		return nil
 	}
+	unsupportedReason := fmt.Sprintf("iOS %s is not supported - upgrade the device to iOS %d or newer", d.SemVer, minimumSupportedIOSMajor)
+	logger.ProviderLogger.LogErrorf("ios_device_setup", "Cannot set up device `%s` - %s", d.GetUDID(), unsupportedReason)
+	d.Reset(unsupportedReason)
+	return fmt.Errorf("device `%s` cannot be set up - %s", d.GetUDID(), unsupportedReason)
+}
+
+func (d *IOSDevice) checkDeveloperMode() error {
 	devModeEnabled, err := imagemounter.IsDevModeEnabled(d.GoIOSDeviceEntry)
 	if err != nil {
 		return fmt.Errorf("could not check developer mode status on device `%s` - %w", d.GetUDID(), err)
 	}
 	if !devModeEnabled {
-		return fmt.Errorf("device `%s` is iOS 16+ but developer mode is not enabled", d.GetUDID())
+		return fmt.Errorf("developer mode is not enabled on device `%s`", d.GetUDID())
 	}
 	return nil
 }
@@ -224,7 +235,7 @@ func (d *IOSDevice) getDeviceInfoAndScreenSize() error {
 	return nil
 }
 
-func (d *IOSDevice) setupTunnelIfNeeded() error {
+func (d *IOSDevice) setupTunnel() error {
 	// Free a tunnel port still held from a previous run: Reset is a no-op once the device is
 	// already in `init` (e.g. reset concurrently mid-setup), so a port allocated later stays held
 	providerutil.ReleasePorts(&d.TunnelPort)
@@ -238,10 +249,6 @@ func (d *IOSDevice) setupTunnelIfNeeded() error {
 	d.TunnelPort = tunnelPort
 	intTunnelPort, _ := strconv.Atoi(tunnelPort)
 	d.GoIOSDeviceEntry.UserspaceTUNPort = intTunnelPort
-
-	if d.SemVer.Compare(semver.MustParse("17.4.0")) < 0 {
-		return nil
-	}
 
 	deviceTunnel, err := d.createTunnel()
 	if err != nil {
@@ -303,15 +310,6 @@ func (d *IOSDevice) allocateAndForwardPorts() error {
 }
 
 func (d *IOSDevice) startWebDriverAgent() error {
-	// iOS 17.0-17.3 cannot run WDA: DVTSecureSocketProxy was removed in the DDI shipped
-	// with Xcode 15.4+, and testmanagerd (Xcode 15 path) requires an RSD tunnel that is
-	// only available from iOS 17.4. Upgrading the device to iOS 17.4+ resolves this.
-	if d.SemVer.Major() == 17 && d.SemVer.Compare(semver.MustParse("17.4.0")) < 0 {
-		logger.ProviderLogger.LogErrorf("ios_device_setup", "Device `%s` runs iOS 17.0-17.3 which is not supported - upgrade to iOS 17.4+", d.GetUDID())
-		d.Reset("iOS 17.0-17.3 is not supported. Please upgrade the device to iOS 17.4 or newer.")
-		return fmt.Errorf("iOS 17.0-17.3 is not supported - upgrade the device to iOS 17.4+")
-	}
-
 	if err := d.installApp(fmt.Sprintf("%s/WebDriverAgent.ipa", config.ProviderConfig.ProviderFolder)); err != nil {
 		logger.ProviderLogger.LogErrorf("ios_device_setup", "Could not install WebDriverAgent on device `%s` - %s", d.GetUDID(), err)
 		d.Reset("Failed to install WebDriverAgent on device.")
@@ -424,148 +422,11 @@ func (d *IOSDevice) UpdateStreamSettingsOnDevice() error {
 	return nil
 }
 
-const (
-	ddiDownloadBaseURL = "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/main/DeveloperDiskImages"
-	ddiImageFile       = "DeveloperDiskImage.dmg"
-	ddiSignatureFile   = "DeveloperDiskImage.dmg.signature"
-)
-
-// DDI versions available in doronz88/DeveloperDiskImage under DeveloperDiskImages/.
-var ddiAvailableVersions = []string{
-	"11.4",
-	"12.0", "12.1", "12.2", "12.3", "12.4",
-	"13.0", "13.1", "13.2", "13.3", "13.4", "13.5", "13.6", "13.7",
-	"14.0", "14.1", "14.2", "14.3", "14.4", "14.5", "14.6", "14.7", "14.8",
-	"15.0", "15.1", "15.2", "15.3", "15.4", "15.5", "15.6", "15.7", "15.8",
-	"16.0", "16.1", "16.2", "16.3", "16.4", "16.5", "16.6", "16.7",
-}
-
-// Serializes DDI downloads so concurrent setups of same-version devices
-// don't race on the same files.
-var ddiDownloadMu sync.Mutex
-
-// matchAvailableDDIVersion returns the closest available DDI version that is
-// not newer than the device version (e.g. 16.7.8 -> 16.7, 15.7.2 -> 15.7).
-func matchAvailableDDIVersion(deviceVersion *semver.Version) (string, error) {
-	var best *semver.Version
-	var bestString string
-	for _, available := range ddiAvailableVersions {
-		parsed := semver.MustParse(available)
-		if parsed.GreaterThan(deviceVersion) {
-			continue
-		}
-		if best == nil || parsed.GreaterThan(best) {
-			best = parsed
-			bestString = available
-		}
-	}
-	if bestString == "" {
-		return "", fmt.Errorf("no Developer Disk Image available for iOS %s, oldest available is %s", deviceVersion, ddiAvailableVersions[0])
-	}
-	return bestString, nil
-}
-
-// downloadDeveloperImage downloads the DDI for the device version from
-// doronz88/DeveloperDiskImage, keeping the same on-disk layout as go-ios
-// (<baseDir>/<version>/DeveloperDiskImage.dmg + .signature) so previously
-// downloaded images keep being reused. Returns the path to the .dmg.
-// The version is read live from the device - the DB
-// OSVersion (d.SemVer) can be stale or truncated (e.g. `15` for a 15.8.x
-// device) which would resolve to a wrong image.
-func (d *IOSDevice) downloadDeveloperImage(baseDir string) (string, error) {
-	allValues, err := ios.GetValues(d.GoIOSDeviceEntry)
-	if err != nil {
-		return "", fmt.Errorf("could not get device values to determine iOS version - %w", err)
-	}
-	deviceVersion, err := semver.NewVersion(allValues.Value.ProductVersion)
-	if err != nil {
-		return "", fmt.Errorf("failed parsing device ProductVersion `%s` - %w", allValues.Value.ProductVersion, err)
-	}
-
-	version, err := matchAvailableDDIVersion(deviceVersion)
-	if err != nil {
-		return "", err
-	}
-
-	ddiDownloadMu.Lock()
-	defer ddiDownloadMu.Unlock()
-
-	versionDir := filepath.Join(baseDir, version)
-	imagePath := filepath.Join(versionDir, ddiImageFile)
-	signaturePath := filepath.Join(versionDir, ddiSignatureFile)
-
-	if fileExistsNonEmpty(imagePath) && fileExistsNonEmpty(signaturePath) {
-		return imagePath, nil
-	}
-
-	if err := os.MkdirAll(versionDir, 0o755); err != nil {
-		return "", fmt.Errorf("could not create DDI directory `%s` - %w", versionDir, err)
-	}
-
-	logger.ProviderLogger.LogInfof("ios_device_setup", "Downloading iOS %s DDI from doronz88/DeveloperDiskImage for device `%s`", version, d.GetUDID())
-	for _, file := range []struct{ url, dest string }{
-		{fmt.Sprintf("%s/%s/%s", ddiDownloadBaseURL, version, ddiImageFile), imagePath},
-		{fmt.Sprintf("%s/%s/%s", ddiDownloadBaseURL, version, ddiSignatureFile), signaturePath},
-	} {
-		if err := downloadFileToPath(file.url, file.dest); err != nil {
-			return "", fmt.Errorf("failed to download `%s` - %w", file.url, err)
-		}
-	}
-
-	return imagePath, nil
-}
-
-func fileExistsNonEmpty(path string) bool {
-	fi, err := os.Stat(path)
-	return err == nil && fi.Size() > 0
-}
-
-// downloadFileToPath streams a URL to a file, writing to a temp file first so
-// a failed download never leaves a partial file at the destination.
-func downloadFileToPath(url string, dest string) error {
-	client := &http.Client{Timeout: 5 * time.Minute}
-	resp, err := client.Get(url)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s returned status %d", url, resp.StatusCode)
-	}
-
-	tmp := dest + ".tmp"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, resp.Body); err != nil {
-		out.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, dest)
-}
-
+// mountDeveloperImage mounts the personalized Developer Disk Image that the provider
+// ships for iOS 17+ devices.
 func (d *IOSDevice) mountDeveloperImage() error {
-	basedir := fmt.Sprintf("%s/devimages", config.ProviderConfig.ProviderFolder)
-
-	var imagePath string
-	var err error
-	if d.SemVer.Major() >= 17 {
-		imagePath = filepath.Join(config.ProviderConfig.ProviderFolder, "ios-ddi")
-	} else {
-		imagePath, err = d.downloadDeveloperImage(basedir)
-	}
-	if err != nil {
-		logger.ProviderLogger.LogErrorf("ios_device_setup", "Failed to download DDI for device `%s` - %s", d.GetUDID(), err)
-		return fmt.Errorf("failed to download DDI: %w", err)
-	}
-
-	err = imagemounter.MountImage(d.GoIOSDeviceEntry, imagePath)
+	imagePath := filepath.Join(config.ProviderConfig.ProviderFolder, "ios-ddi")
+	err := imagemounter.MountImage(d.GoIOSDeviceEntry, imagePath)
 	if err != nil {
 		if strings.Contains(err.Error(), "already mounted") || strings.Contains(err.Error(), "AlreadyMounted") {
 			return nil

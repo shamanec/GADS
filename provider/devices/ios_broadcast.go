@@ -225,31 +225,13 @@ func (d *IOSDevice) presentBroadcastSheet() error {
 	return lastErr
 }
 
-// tapScreen taps the screen at the given point coordinates. Everything that needs
-// a raw tap during setup goes through here so the input method can be swapped.
+// tapScreen taps the screen at the given point coordinates through CoreDevice HID.
 func (d *IOSDevice) tapScreen(x float64, y float64) error {
-	if d.UsesHIDControl() {
-		normalizedX, normalizedY, err := d.NormalizeHIDCoordinates(x, y)
-		if err != nil {
-			return err
-		}
-		return d.HIDController().Tap(normalizedX, normalizedY)
-	}
-
-	url := fmt.Sprintf("http://localhost:%s/wda/tap", d.WDAPort)
-	body := strings.NewReader(fmt.Sprintf(`{"x":%v,"y":%v}`, x, y))
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Post(url, "application/json", body)
+	normalizedX, normalizedY, err := d.NormalizeHIDCoordinates(x, y)
 	if err != nil {
-		return fmt.Errorf("POST %s failed: %w", url, err)
+		return err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("POST %s returned %d: %s", url, resp.StatusCode, string(respBody))
-	}
-	return nil
+	return d.HIDController().Tap(normalizedX, normalizedY)
 }
 
 // isAppInstalled reports whether a user app with the given bundle ID is installed.

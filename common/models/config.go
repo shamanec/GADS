@@ -163,7 +163,7 @@ type TURNConfig struct {
 // RequiresWebDriverAgent reports whether the provider cannot work without a WebDriverAgent
 // IPA and bundle ID: it sets up iOS devices and runs Appium servers, and Appium drives
 // iOS only through WebDriverAgent. A provider without Appium servers needs WebDriverAgent
-// only for devices below iOS 18, so there it is optional.
+// only for devices on the MJPEG stream type, so there it is optional.
 func (p *Provider) RequiresWebDriverAgent() bool {
 	return p.ProvideIOS && p.SetupAppiumServers
 }

@@ -18,23 +18,15 @@ import (
 	"strings"
 	"time"
 
+	"GADS/common/models"
 	"GADS/provider/devices"
+	"GADS/provider/hid"
 )
-
-// hidControlDevice returns the iOS device behind dev when its remote control actions
-// go through CoreDevice HID instead of WebDriverAgent.
-func hidControlDevice(dev devices.PlatformDevice) (*devices.IOSDevice, bool) {
-	iosDev, ok := dev.(*devices.IOSDevice)
-	if !ok || !iosDev.UsesHIDControl() {
-		return nil, false
-	}
-	return iosDev, true
-}
 
 // hidActionResponse adapts the result of a HID action to the response shape of the
 // control functions. They hand back the HTTP response of the device-side server
-// (WebDriverAgent, the GADS Android app) for the route handlers to relay, and a HID
-// action has no such response - success is reported as an empty 200.
+// (the GADS Android app) for the route handlers to relay, and a HID action has no
+// such response - success is reported as an empty 200.
 func hidActionResponse(actionErr error) (*http.Response, error) {
 	if actionErr != nil {
 		return nil, actionErr
@@ -89,10 +81,23 @@ func hidSwipe(iosDev *devices.IOSDevice, x, y, endX, endY, durationMilliseconds 
 	return hidActionResponse(iosDev.HIDController().Swipe(normalizedX, normalizedY, normalizedEndX, normalizedEndY, swipeDuration))
 }
 
+// hidPinch pinches two fingers around a point by the given scale with the default
+// duration and no rotation.
+func hidPinch(iosDev *devices.IOSDevice, x, y, scale float64) (*http.Response, error) {
+	screenWidth, screenHeight, err := iosDev.HIDScreenSize()
+	if err != nil {
+		return nil, err
+	}
+	plan, err := hid.PlanPinch(pinchSpec(models.PinchData{X: &x, Y: &y, Scale: &scale}, screenWidth, screenHeight))
+	if err != nil {
+		return nil, fmt.Errorf("cannot pinch - %w", err)
+	}
+	return hidActionResponse(iosDev.HIDController().Pinch(plan))
+}
+
 // hidGetClipboard reads the device clipboard through the CoreDevice pasteboard service.
-// The value is base64 encoded inside a `value` field, the same shape WebDriverAgent
-// answers with, so the route handler decodes both the same way. A clipboard that holds
-// something other than text reads as empty.
+// The value is base64 encoded inside a `value` field, which the route handler decodes.
+// A clipboard that holds something other than text reads as empty.
 func hidGetClipboard(iosDev *devices.IOSDevice) (*http.Response, error) {
 	clipboardText, _, err := iosDev.PasteboardController().GetText()
 	if err != nil {

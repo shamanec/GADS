@@ -80,8 +80,8 @@ The platform architecture consists of two main components:
 - 🤖 **Automated Device Provisioning**
   - Per-device Appium server configuration (optional)
 - 📡 **Remote Control**
+  - iOS 18+ remote control over the CoreDevice HID services of the device - [notes](./docs/provider.md#remote-control-over-hid)
   - iOS streaming via [WebDriverAgent](https://github.com/appium/WebDriverAgent)
-  - iOS WebRTC video stream via [WebDriverAgent](https://github.com/appium/WebDriverAgent) through a [ffmpeg pipeline](https://www.ffmpeg.org/) (Experimental)- `ffmpeg` should be installed and available in PATH
   - iOS WebRTC video stream via the Broadcast Extension of the GADS iOS app - [notes](./docs/provider.md#prepare-broadcast-extension-for-webrtc-video---optional)
   - Android MJPEG video streaming
   - Android WebRTC video stream (Experimental) - [notes](./docs/provider.md#android-webrtc-video---experimental)

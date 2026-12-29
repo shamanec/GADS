@@ -215,7 +215,7 @@ func TestClassForPath(t *testing.T) {
 		{path: "/ios-stream", want: ClassStream},
 		// WebRTC signalling is a short conversation, the media itself never touches the hub
 		{path: "/android-webrtc", want: ClassControl},
-		{path: "/ios-webrtc", want: ClassControl},
+		{path: "/ios-webrtc-broadcast", want: ClassControl},
 		{path: "/update-stream-settings", want: ClassControl},
 		{path: "/tap", want: ClassControl},
 		{path: "/appium/session", want: ClassControl},

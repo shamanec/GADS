@@ -16,8 +16,6 @@ type ActionData struct {
 	EndY       float64 `json:"endY,omitempty"`
 	TextToType string  `json:"text,omitempty"`
 	Duration   float64 `json:"duration,omitempty"`
-	// Swipe only - how long the finger rests on the start point before it moves, in seconds (iOS)
-	Delay float64 `json:"delay,omitempty"`
 }
 
 // PinchData describes a two-finger gesture: a pinch, a rotation or both at once.
@@ -39,42 +37,8 @@ type DeviceRotation struct {
 	Rotation string `json:"rotation"`
 }
 
-type DeviceAction struct {
-	Type     string  `json:"type"`
-	Duration int     `json:"duration"`
-	X        float64 `json:"x,omitempty"`
-	Y        float64 `json:"y,omitempty"`
-	Button   int     `json:"button"`
-	Origin   string  `json:"origin,omitempty"`
-}
-
-type DeviceActionParameters struct {
-	PointerType string `json:"pointerType"`
-}
-
-type DevicePointerAction struct {
-	Type       string                 `json:"type"`
-	ID         string                 `json:"id"`
-	Parameters DeviceActionParameters `json:"parameters"`
-	Actions    []DeviceAction         `json:"actions"`
-}
-
-type DevicePointerActions struct {
-	Actions []DevicePointerAction `json:"actions"`
-}
-
-type ActiveElementData struct {
-	Value struct {
-		Element string `json:"ELEMENT"`
-	} `json:"value"`
-}
-
 type AppiumTypeText struct {
 	Text string `json:"text"`
-}
-
-type AndroidKeycodePayload struct {
-	Keycode int `json:"keycode"`
 }
 
 type AppiumServerCapabilities struct {
@@ -121,16 +85,6 @@ type AppiumTomlConfig struct {
 	Server AppiumTomlServer `toml:"server"`
 	Node   AppiumTomlNode   `toml:"node"`
 	Relay  AppiumTomlRelay  `toml:"relay"`
-}
-
-type WDAMjpegSettings struct {
-	Settings WDAMjpegProperties `json:"settings"`
-}
-
-type WDAMjpegProperties struct {
-	MjpegServerFramerate         int `json:"mjpegServerFramerate,omitempty"`
-	MjpegServerScreenshotQuality int `json:"mjpegServerScreenshotQuality,omitempty"`
-	MjpegServerScalingFactor     int `json:"mjpegScalingFactor,omitempty"`
 }
 
 type WDAMjpegSettingsNew struct {

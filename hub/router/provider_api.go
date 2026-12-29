@@ -124,10 +124,16 @@ func GetProviderBootstrap(c *gin.Context) {
 	for deviceIndex := range providerDevices {
 		dbDevice := &providerDevices[deviceIndex]
 
-		// The GetStream WebRTC integration was removed - fall back to GADS H264 WebRTC
 		needsPersisting := false
-		if dbDevice.StreamType == models.AndroidWebRTCGetStreamStreamTypeId {
+		switch dbDevice.StreamType {
+		case models.AndroidWebRTCGetStreamStreamTypeId:
+			// The GetStream WebRTC integration was removed - fall back to GADS H264 WebRTC
 			dbDevice.StreamType = models.AndroidWebRTCGadsH264StreamTypeId
+			needsPersisting = true
+		case models.IOSWebRTCFFMpegStreamTypeId:
+			// The FFmpeg WebRTC stream was removed - fall back to MJPEG, which comes
+			// from the same WebDriverAgent stream
+			dbDevice.StreamType = models.MJPEGStreamTypeId
 			needsPersisting = true
 		}
 		// Devices without a workspace belong to the default one

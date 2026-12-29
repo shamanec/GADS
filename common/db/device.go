@@ -196,6 +196,10 @@ func (s *Store) EnsureDevicesHaveStreamType() error {
 		case dbDevice.StreamType == models.AndroidWebRTCGetStreamStreamTypeId:
 			// The GetStream WebRTC integration was removed - migrate the device to GADS H264 WebRTC
 			dbDevice.StreamType = models.AndroidWebRTCGadsH264StreamType.ID
+		case dbDevice.StreamType == models.IOSWebRTCFFMpegStreamTypeId:
+			// The FFmpeg WebRTC stream was removed - migrate the device to MJPEG, which
+			// comes from the same WebDriverAgent stream
+			dbDevice.StreamType = models.MJPEGStreamType.ID
 		default:
 			// The device already has a current stream type
 			continue

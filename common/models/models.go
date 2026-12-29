@@ -60,25 +60,9 @@ type DBDevice struct {
 	AudioStreamEnabled bool `json:"audio_stream_enabled" bson:"audio_stream_enabled"`
 	// Audio input source. Android: "internal" (AudioPlaybackCapture, API 29+, default) or "microphone" (TRRS).
 	AudioInputType string `json:"audio_input_type" bson:"audio_input_type"`
-	// How remote control actions (tap, swipe, typing, buttons) reach an iOS device:
-	// "wda" (WebDriverAgent, default when empty) or "hid" (CoreDevice HID, iOS 18+).
-	InteractionMethod string `json:"interaction_method" bson:"interaction_method"`
 	// AudioPort is the provider-only host port forwarded to the device audio stream. Runtime state, not persisted.
 	AudioPort string `json:"-" bson:"-"`
 }
-
-// Remote control interaction methods for iOS devices
-const (
-	// InteractionMethodWDA sends remote control actions through WebDriverAgent.
-	// On a provider without Appium servers an iOS 18+ device falls back to HID
-	// when no WebDriverAgent is assigned to the provider.
-	InteractionMethodWDA = "wda"
-	// InteractionMethodHID sends remote control actions through the CoreDevice HID services.
-	// On a provider that sets up Appium servers WebDriverAgent still runs on the device
-	// because Appium needs it. On a provider without Appium servers iOS 18+ devices
-	// configured for HID run without WebDriverAgent at all.
-	InteractionMethodHID = "hid"
-)
 
 // AndroidDisplay represents a physical display on an Android device (e.g. foldable inner/outer screen).
 type AndroidDisplay struct {
@@ -98,28 +82,22 @@ type StreamingType string
 
 const (
 	MJPEGStreamTypeId                 StreamingType = "mjpeg"
-	IOSWebRTCFFMpegStreamTypeId       StreamingType = "ios_webrtc_ffmpeg"
 	AndroidWebRTCGadsH264StreamTypeId StreamingType = "android_webrtc_gads_h264"
 	IOSWebRTCBroadcastExtensionId     StreamingType = "ios_webrtc_broadcast"
 
 	// Deprecated: the GetStream WebRTC integration was removed from the GADS Android app.
 	// Kept only to migrate devices with this stream type to AndroidWebRTCGadsH264StreamTypeId.
 	AndroidWebRTCGetStreamStreamTypeId StreamingType = "android_webrtc_getstream"
+	// Deprecated: the iOS stream that re-encoded the WebDriverAgent MJPEG stream to H.264
+	// with FFmpeg was removed. Kept only to migrate devices with this stream type to
+	// MJPEGStreamTypeId, which comes from the same WebDriverAgent source.
+	IOSWebRTCFFMpegStreamTypeId StreamingType = "ios_webrtc_ffmpeg"
 )
-
-// IsWebRTCStreamType checks if the given StreamType is a WebRTC-based stream
-func IsWebRTCStreamType(st StreamingType) bool {
-	return st == AndroidWebRTCGadsH264StreamTypeId ||
-		st == IOSWebRTCFFMpegStreamTypeId ||
-		st == IOSWebRTCBroadcastExtensionId
-}
 
 func (st StreamingType) Description() string {
 	switch st {
 	case MJPEGStreamTypeId:
 		return "MJPEG"
-	case IOSWebRTCFFMpegStreamTypeId:
-		return "WebRTC - FFMpeg"
 	case AndroidWebRTCGadsH264StreamTypeId:
 		return "Android WebRTC GADS H264"
 	case IOSWebRTCBroadcastExtensionId:
@@ -133,12 +111,6 @@ var MJPEGStreamType = StreamType{
 	Name:     MJPEGStreamTypeId.Description(),
 	ID:       MJPEGStreamTypeId,
 	DeviceOS: "both",
-}
-
-var IOSWebRTCFFMpegStreamType = StreamType{
-	Name:     IOSWebRTCFFMpegStreamTypeId.Description(),
-	ID:       IOSWebRTCFFMpegStreamTypeId,
-	DeviceOS: "ios",
 }
 
 var AndroidWebRTCGadsH264StreamType = StreamType{
@@ -155,7 +127,6 @@ var IOSWebRTCBroadcastExtensionStreamType = StreamType{
 
 var IOSStreamTypes = []StreamType{
 	MJPEGStreamType,
-	IOSWebRTCFFMpegStreamType,
 	IOSWebRTCBroadcastExtensionStreamType,
 }
 
@@ -410,17 +381,6 @@ func ValidateDevice(device *DBDevice) error {
 		if !rokuUDIDPattern.MatchString(device.UDID) {
 			return fmt.Errorf("roku devices require the UDID to be the TV IP address (e.g. 10.30.50.112)")
 		}
-	}
-
-	// The interaction method is an iOS setting - empty means WebDriverAgent
-	switch device.InteractionMethod {
-	case "", InteractionMethodWDA:
-	case InteractionMethodHID:
-		if strings.ToLower(strings.TrimSpace(device.OS)) != "ios" {
-			return fmt.Errorf("the 'hid' interaction method is only supported for iOS devices")
-		}
-	default:
-		return fmt.Errorf("unknown interaction method '%s', supported values are 'wda' and 'hid'", device.InteractionMethod)
 	}
 
 	return nil

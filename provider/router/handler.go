@@ -81,7 +81,6 @@ func HandleRequests() *gin.Engine {
 		deviceGroup.GET("/ios-stream", IosStreamProxyWDA)
 		deviceGroup.GET("/ios-stream-mjpeg", IOSStreamMJPEGWda)
 	}
-	deviceGroup.GET("/ios-webrtc", IOSWebRTCSocket)
 	deviceGroup.GET("/android-webrtc", AndroidWebRTCSocket)
 	deviceGroup.GET("/ios-webrtc-broadcast", IOSBroadcastWebRTCSocket)
 	deviceGroup.POST("/uninstallApp", UninstallApp)

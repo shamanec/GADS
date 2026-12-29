@@ -18,50 +18,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"GADS/common/models"
 	"GADS/provider/devices/ios/ax"
 	"GADS/provider/hid"
-	"GADS/provider/logger"
 
-	"github.com/Masterminds/semver"
 	"github.com/danielpaulus/go-ios/ios"
 )
-
-// hidMinimumIOSMajor is the lowest iOS major version that actually delivers CoreDevice
-// HID input. Below it the device drops button events silently and kills the touch
-// service on any request, so a device there would report success and do nothing.
-const hidMinimumIOSMajor = 18
-
-// hidControlUsable reports whether a device can be driven over CoreDevice HID and,
-// when it cannot, the reason. The configured interaction method is a request, not a
-// verdict: HID needs iOS 18+ and the RemoteXPC tunnel, so a device asking for it can
-// still end up on WebDriverAgent.
-func hidControlUsable(interactionMethod string, osVersion *semver.Version, supportsRSD bool) (usable bool, unusableReason string) {
-	switch {
-	case interactionMethod != models.InteractionMethodHID:
-		return false, "HID is not the selected interaction method"
-	case osVersion == nil:
-		return false, "the device iOS version is unknown"
-	case osVersion.Major() < hidMinimumIOSMajor:
-		return false, fmt.Sprintf("HID needs iOS %d or newer", hidMinimumIOSMajor)
-	case !supportsRSD:
-		return false, "the device has no RemoteXPC tunnel"
-	default:
-		return true, ""
-	}
-}
-
-// UsesHIDControl reports whether remote control actions for this device go through
-// CoreDevice HID instead of WebDriverAgent. A device that runs without WebDriverAgent -
-// HID selected on a provider without Appium servers, or no WebDriverAgent to install -
-// has no other way of being controlled.
-func (d *IOSDevice) UsesHIDControl() bool {
-	if !d.UsesWebDriverAgent() {
-		return true
-	}
-	usable, _ := hidControlUsable(d.DBDevice.InteractionMethod, d.SemVer, d.GoIOSDeviceEntry.SupportsRsd())
-	return usable
-}
 
 // NormalizeHIDCoordinates converts a point on the device screen, in the same coordinate
 // space as the registered screen width and height, to the 0..65535 touch space the HID
@@ -86,29 +47,6 @@ func (d *IOSDevice) HIDScreenSize() (screenWidth, screenHeight int, err error) {
 		return 0, 0, fmt.Errorf("device `%s` has no valid screen height (%q) to place a HID touch with", d.GetUDID(), d.DBDevice.ScreenHeight)
 	}
 	return screenWidth, screenHeight, nil
-}
-
-// logInteractionMethod reports, once per setup run, when a device configured for HID
-// stays on WebDriverAgent - otherwise nothing would tell the admin the setting was ignored.
-func (d *IOSDevice) logInteractionMethod() {
-	if !d.UsesWebDriverAgent() {
-		if d.DBDevice.InteractionMethod != models.InteractionMethodHID {
-			// WebDriverAgent was asked for but the provider has none to install
-			logger.ProviderLogger.LogWarnf("ios_device_setup", "Device `%s` is configured for WebDriverAgent remote control but will use CoreDevice HID - no WebDriverAgent IPA and bundle ID are assigned to the provider", d.GetUDID())
-			return
-		}
-		logger.ProviderLogger.LogInfof("ios_device_setup", "Device `%s` runs without WebDriverAgent and uses CoreDevice HID for remote control actions", d.GetUDID())
-		return
-	}
-	if d.DBDevice.InteractionMethod != models.InteractionMethodHID {
-		return
-	}
-	usable, unusableReason := hidControlUsable(d.DBDevice.InteractionMethod, d.SemVer, d.GoIOSDeviceEntry.SupportsRsd())
-	if usable {
-		logger.ProviderLogger.LogInfof("ios_device_setup", "Device `%s` uses CoreDevice HID for remote control actions", d.GetUDID())
-		return
-	}
-	logger.ProviderLogger.LogWarnf("ios_device_setup", "Device `%s` is configured for HID remote control but will use WebDriverAgent - %s", d.GetUDID(), unusableReason)
 }
 
 // HIDController returns the lazily created HID controller of the device.
