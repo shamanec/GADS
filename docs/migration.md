@@ -44,7 +44,7 @@ The hub keeps everything in the folder given with `--data-dir` (default `./gads-
 
 What is imported:
 
-- Devices, providers and their secrets, users, workspaces, the global stream, TURN and MinIO settings, device stream settings, client credentials, custom actions and favorites
+- Devices, providers and their secrets, users, workspaces, the global stream, TURN and MinIO settings, device stream settings, client credentials
 - All uploaded files - WebDriverAgent IPAs, the supervision profile, apps
 
 Record and file ids are kept, so nothing has to be configured again.
@@ -54,6 +54,7 @@ What is **not** imported:
 - **Logs**
 - **JWT secret keys** - the hub now signs its tokens with a key it generates at startup, see [Removed features](#removed-features)
 - **Tenants** - removed, see [Removed features](#removed-features)
+- **Custom actions and their favorites** - removed, see [Removed features](#removed-features)
 
 At the end the command prints how many records it found in MongoDB and how many it imported for each table, and fails if they differ.
 
@@ -108,7 +109,7 @@ Tenants were removed. If you did not use them, nothing changes for you.
 
 - Workspace access depends only on the user: admins see every workspace, other users see the workspaces assigned to them in `Admin > Users`.
 - Client credentials act as the GADS user who created them. Credentials whose user no longer exists are rejected by the Appium grid.
-- Custom actions and the app library are shared by all users.
+- The app library is shared by all users.
 - The `Tenant` fields are gone from the workspace form and the client credentials dialog.
 
 #### Per-origin JWT secret keys
@@ -119,6 +120,10 @@ The `Admin > Secret Keys` page and its API were removed, together with their aud
 - **The hub accepts only tokens it issued itself.** JWTs issued by other systems and signed with a shared secret key no longer work. Sign in to GADS with a user, or use [client credentials](./client-credentials-management.md) for scripts.
 - A hub restart still logs everyone out, as before - sessions were already kept only in memory.
 
+#### Custom actions
+
+The `Custom Actions` page and the `Quick actions` panel in device control were removed. Saved actions and favorites are not imported from MongoDB.
+
 ### API changes
 
 Only relevant if you call the hub API from your own scripts.
@@ -127,6 +132,8 @@ Removed endpoints:
 
 - `/admin/secret-keys` (`GET`, `POST`), `/admin/secret-keys/:id` (`PUT`, `DELETE`), `/admin/secret-keys/history`, `/admin/secret-keys/history/:id`
 - `POST /admin/files/broadcast`, `POST /admin/files/broadcast/sign`
+- `/custom-actions` (`GET`, `POST`), `/custom-actions/:id` (`PUT`, `DELETE`), `/custom-actions/favorites` (`GET`), `/custom-actions/favorites/:id` (`POST`, `DELETE`)
+- `POST /device/:udid/custom-action`
 
 New endpoints:
 

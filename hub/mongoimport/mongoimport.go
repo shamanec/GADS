@@ -76,8 +76,6 @@ func importSteps() []importStep {
 		{label: "Devices", collection: "new_devices", table: "devices", run: importDevices},
 		{label: "Device stream settings", collection: "device_stream_settings", table: "device_stream_settings", run: importDeviceStreamSettings},
 		{label: "Client credentials", collection: "client_credentials", table: "client_credentials", run: importClientCredentials},
-		{label: "Custom actions", collection: "custom_actions", table: "custom_actions", run: importCustomActions},
-		{label: "Favorite actions", collection: "user_favorite_actions", table: "user_favorite_actions", run: importFavoriteActions},
 		{label: "Files", collection: "fs.files", table: "files", run: importFiles},
 	}
 }
@@ -302,18 +300,6 @@ func importDeviceStreamSettings(ctx context.Context, source *mongo.Database, sto
 
 func importClientCredentials(ctx context.Context, source *mongo.Database, store *db.Store) error {
 	return forEachDocument(ctx, source.Collection("client_credentials"), nil, store.ImportClientCredential)
-}
-
-func importCustomActions(ctx context.Context, source *mongo.Database, store *db.Store) error {
-	return forEachDocument(ctx, source.Collection("custom_actions"), nil, func(action models.CustomAction) error {
-		return store.ImportCustomAction(&action)
-	})
-}
-
-func importFavoriteActions(ctx context.Context, source *mongo.Database, store *db.Store) error {
-	return forEachDocument(ctx, source.Collection("user_favorite_actions"), nil, func(favorite models.UserFavoriteAction) error {
-		return store.ImportUserFavoriteAction(favorite.Username, favorite.ActionID)
-	})
 }
 
 func importFiles(ctx context.Context, source *mongo.Database, store *db.Store) error {

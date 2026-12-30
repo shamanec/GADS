@@ -89,20 +89,6 @@ var mainMigrations = []string{
 		data          TEXT NOT NULL
 	);
 	CREATE INDEX client_credentials_user ON client_credentials(user_id, is_active);
-
-	CREATE TABLE custom_actions (
-		id         TEXT PRIMARY KEY,
-		created_at INTEGER NOT NULL,
-		data       TEXT NOT NULL
-	);
-	CREATE INDEX custom_actions_created ON custom_actions(created_at);
-
-	CREATE TABLE user_favorite_actions (
-		username  TEXT NOT NULL,
-		action_id TEXT NOT NULL,
-		PRIMARY KEY (username, action_id)
-	);
-	CREATE INDEX user_favorite_actions_action ON user_favorite_actions(action_id);
 	`,
 }
 

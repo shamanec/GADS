@@ -2,7 +2,6 @@ package router
 
 import (
 	"GADS/common/models"
-	"GADS/common/utils"
 	"GADS/provider/devices"
 	"bytes"
 	"encoding/base64"
@@ -12,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 
@@ -195,51 +193,6 @@ func deviceSwipe(dev devices.PlatformDevice, x, y, endX, endY, durationMilliseco
 	return androidRemoteServerRequestJson(dev, http.MethodPost, "swipe", bytes.NewReader(actionJSON))
 }
 
-// devicePinch pinches around a point by the given scale - below 1 zooms out, above 1 zooms in.
-func devicePinch(dev devices.PlatformDevice, x, y, scale float64) (*http.Response, error) {
-	if iosDev, isIOSDevice := dev.(*devices.IOSDevice); isIOSDevice {
-		return hidPinch(iosDev, x, y, scale)
-	}
-	requestBody := struct {
-		CenterX   float64 `json:"centerX"`
-		CenterY   float64 `json:"centerY"`
-		Scale     float64 `json:"scale"`
-		Duration  int     `json:"duration"`
-		Direction string  `json:"direction"`
-	}{
-		CenterX:   x,
-		CenterY:   y,
-		Scale:     scale,
-		Duration:  300,
-		Direction: "diagonal",
-	}
-
-	actionJSON, err := json.MarshalIndent(requestBody, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal Android pinch payload: %w", err)
-	}
-
-	return androidRemoteServerRequestJson(dev, http.MethodPost, "pinch", bytes.NewReader(actionJSON))
-}
-
-func deviceDoubleTap(dev devices.PlatformDevice, x, y float64) (*http.Response, error) {
-	if iosDev, isIOSDevice := dev.(*devices.IOSDevice); isIOSDevice {
-		return hidDoubleTap(iosDev, x, y)
-	}
-	requestBody := struct {
-		X float64 `json:"x"`
-		Y float64 `json:"y"`
-	}{
-		X: x,
-		Y: y,
-	}
-	actionJSON, err := json.MarshalIndent(requestBody, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return androidRemoteServerRequestJson(dev, http.MethodPost, "doubleTap", bytes.NewReader(actionJSON))
-}
-
 func deviceHome(dev devices.PlatformDevice) (*http.Response, error) {
 	if iosDev, isIOSDevice := dev.(*devices.IOSDevice); isIOSDevice {
 		return hidActionResponse(iosDev.HIDController().PressButton("home"))
@@ -311,107 +264,4 @@ func executeTypeText(dev devices.PlatformDevice, text string) (*http.Response, e
 		return nil, err
 	}
 	return netClient.Do(req)
-}
-
-func getCenterCoordinates(dev devices.PlatformDevice) (float64, float64, error) {
-	device := dev.GetDBDevice()
-	width, err := strconv.ParseFloat(device.ScreenWidth, 64)
-	if err != nil {
-		return 0, 0, fmt.Errorf("invalid screen width %q: %w", device.ScreenWidth, err)
-	}
-
-	height, err := strconv.ParseFloat(device.ScreenHeight, 64)
-	if err != nil {
-		return 0, 0, fmt.Errorf("invalid screen height %q: %w", device.ScreenHeight, err)
-	}
-
-	return width / 2, height / 2, nil
-}
-
-func normalizeCoordinates(dev devices.PlatformDevice, x, y float64) (float64, float64, error) {
-	if x == 0 && y == 0 {
-		return getCenterCoordinates(dev)
-	}
-	return x, y, nil
-}
-
-func executeCustomAction(dev devices.PlatformDevice, actionType string, params map[string]any) (*http.Response, error) {
-	if params == nil {
-		params = make(map[string]any)
-	}
-
-	switch actionType {
-	case "tap":
-		x := utils.GetFloat(params, "x", 0)
-		y := utils.GetFloat(params, "y", 0)
-		x, y, err := normalizeCoordinates(dev, x, y)
-		if err != nil {
-			return nil, fmt.Errorf("normalizing coordinates: %w", err)
-		}
-		return deviceTap(dev, x, y)
-
-	case "double_tap":
-		x := utils.GetFloat(params, "x", 0)
-		y := utils.GetFloat(params, "y", 0)
-		x, y, err := normalizeCoordinates(dev, x, y)
-		if err != nil {
-			return nil, fmt.Errorf("normalizing coordinates: %w", err)
-		}
-		return deviceDoubleTap(dev, x, y)
-
-	case "swipe":
-		x := utils.GetFloat(params, "x", 0)
-		y := utils.GetFloat(params, "y", 0)
-		endX := utils.GetFloat(params, "endX", 0)
-		endY := utils.GetFloat(params, "endY", 0)
-		// Optional timing - zero falls back to the default in deviceSwipe
-		durationMilliseconds := utils.GetFloat(params, "duration", 0)
-		return deviceSwipe(dev, x, y, endX, endY, durationMilliseconds)
-
-	case "touch_and_hold":
-		x := utils.GetFloat(params, "x", 0)
-		y := utils.GetFloat(params, "y", 0)
-		x, y, err := normalizeCoordinates(dev, x, y)
-		if err != nil {
-			return nil, fmt.Errorf("normalizing coordinates: %w", err)
-		}
-		duration := utils.GetFloat(params, "duration", 1000)
-		return deviceTouchAndHold(dev, x, y, duration)
-
-	case "pinch":
-		x := utils.GetFloat(params, "x", 0)
-		y := utils.GetFloat(params, "y", 0)
-		x, y, err := normalizeCoordinates(dev, x, y)
-		if err != nil {
-			return nil, fmt.Errorf("normalizing coordinates: %w", err)
-		}
-		scale := utils.GetFloat(params, "scale", 1.0)
-		return devicePinch(dev, x, y, scale)
-
-	case "type_text":
-		text := utils.GetString(params, "text", "")
-		return executeTypeText(dev, text)
-
-	case "home":
-		return deviceHome(dev)
-
-	case "lock":
-		return deviceLock(dev, "lock")
-
-	case "unlock":
-		return deviceLock(dev, "unlock")
-
-	case "pinch_in":
-		x := utils.GetFloat(params, "x", 250)
-		y := utils.GetFloat(params, "y", 500)
-		return devicePinch(dev, x, y, 0.5)
-
-	case "pinch_out":
-		x := utils.GetFloat(params, "x", 250)
-		y := utils.GetFloat(params, "y", 500)
-		return devicePinch(dev, x, y, 2.0)
-
-	default:
-		return nil, fmt.Errorf("unsupported action type: %s", actionType)
-	}
 }

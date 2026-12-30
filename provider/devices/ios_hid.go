@@ -205,11 +205,6 @@ func (c *IOSHIDController) Tap(x, y uint16) error {
 	return c.withSession(func(session *hid.Session) error { return session.Tap(x, y) })
 }
 
-// DoubleTap taps twice in quick succession at the normalized coordinates.
-func (c *IOSHIDController) DoubleTap(x, y uint16) error {
-	return c.withSession(func(session *hid.Session) error { return session.DoubleTap(x, y) })
-}
-
 // TouchAndHold presses and holds at the normalized coordinates for holdDuration.
 func (c *IOSHIDController) TouchAndHold(x, y uint16, holdDuration time.Duration) error {
 	return c.withSession(func(session *hid.Session) error { return session.TouchAndHold(x, y, holdDuration) })

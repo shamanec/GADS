@@ -18,9 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"GADS/common/models"
 	"GADS/provider/devices"
-	"GADS/provider/hid"
 )
 
 // hidActionResponse adapts the result of a HID action to the response shape of the
@@ -49,14 +47,6 @@ func hidTap(iosDev *devices.IOSDevice, x, y float64) (*http.Response, error) {
 	return hidActionResponse(iosDev.HIDController().Tap(normalizedX, normalizedY))
 }
 
-func hidDoubleTap(iosDev *devices.IOSDevice, x, y float64) (*http.Response, error) {
-	normalizedX, normalizedY, err := iosDev.NormalizeHIDCoordinates(x, y)
-	if err != nil {
-		return nil, err
-	}
-	return hidActionResponse(iosDev.HIDController().DoubleTap(normalizedX, normalizedY))
-}
-
 func hidTouchAndHold(iosDev *devices.IOSDevice, x, y, durationMilliseconds float64) (*http.Response, error) {
 	normalizedX, normalizedY, err := iosDev.NormalizeHIDCoordinates(x, y)
 	if err != nil {
@@ -79,20 +69,6 @@ func hidSwipe(iosDev *devices.IOSDevice, x, y, endX, endY, durationMilliseconds 
 	}
 	swipeDuration := time.Duration(durationMilliseconds) * time.Millisecond
 	return hidActionResponse(iosDev.HIDController().Swipe(normalizedX, normalizedY, normalizedEndX, normalizedEndY, swipeDuration))
-}
-
-// hidPinch pinches two fingers around a point by the given scale with the default
-// duration and no rotation.
-func hidPinch(iosDev *devices.IOSDevice, x, y, scale float64) (*http.Response, error) {
-	screenWidth, screenHeight, err := iosDev.HIDScreenSize()
-	if err != nil {
-		return nil, err
-	}
-	plan, err := hid.PlanPinch(pinchSpec(models.PinchData{X: &x, Y: &y, Scale: &scale}, screenWidth, screenHeight))
-	if err != nil {
-		return nil, fmt.Errorf("cannot pinch - %w", err)
-	}
-	return hidActionResponse(iosDev.HIDController().Pinch(plan))
 }
 
 // hidGetClipboard reads the device clipboard through the CoreDevice pasteboard service.
