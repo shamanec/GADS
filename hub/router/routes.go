@@ -503,6 +503,13 @@ func DeviceInUseWS(c *gin.Context) {
 		return
 	}
 
+	// Remote control (and the ADB tunnel, which requires this UI session) follows
+	// the same workspace rules as the /grid surface.
+	if err := authorizeDeviceWorkspace(claims, device); err != nil {
+		c.Status(http.StatusForbidden)
+		return
+	}
+
 	device.Mu.Lock()
 
 	if device.IsLockedByOther(username, userTenant) {
@@ -1430,6 +1437,11 @@ func LockDevice(c *gin.Context) {
 	device, ok := devices.HubDeviceStore.Get(udid)
 	if !ok {
 		api.NotFound(c, fmt.Sprintf("Device with udid `%s` not found", udid))
+		return
+	}
+
+	if err := authorizeDeviceWorkspace(claims, device); err != nil {
+		api.Forbidden(c, err.Error())
 		return
 	}
 

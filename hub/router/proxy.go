@@ -69,7 +69,8 @@ func DeviceProxyHandler(c *gin.Context) {
 	var tenant string
 
 	// If not a session creation or no credentials in capabilities, check for bearer token
-	if claims, err := auth.GetClaimsFromRequest(c); err == nil {
+	claims, claimsErr := auth.GetClaimsFromRequest(c)
+	if claimsErr == nil {
 		username = claims.Username
 		tenant = claims.Tenant
 	}
@@ -86,6 +87,13 @@ func DeviceProxyHandler(c *gin.Context) {
 	device, ok := devices.HubDeviceStore.Get(udid)
 	if !ok || device == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Device with UDID `%s` not found or is nil", udid)})
+		return
+	}
+
+	// Same workspace rules as the /grid surface: non-admin users only reach devices
+	// in their assigned workspaces.
+	if err := authorizeDeviceWorkspace(claims, device); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -186,6 +194,14 @@ func ProviderProxyHandler(c *gin.Context) {
 	path := c.Param("path")
 	name := c.Param("name")
 	providerAddress := ""
+
+	// The provider API reaches every device of the provider directly, bypassing the
+	// device workspace checks in DeviceProxyHandler, so it is admin-only. Checked in
+	// the handler so it holds for every path under /provider.
+	if err := authorizeProviderProxy(c); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
 
 	providers, _ := db.GlobalMongoStore.GetAllProviders()
 	for _, provider := range providers {

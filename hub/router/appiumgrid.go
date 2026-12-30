@@ -359,41 +359,12 @@ func resolveGridUser(clientSecret string) (gridUser, *W3CError) {
 		return gridUser{}, &W3CError{HTTPStatus: http.StatusUnauthorized, Code: "session not created", Message: "Invalid client credentials"}
 	}
 
-	user := gridUser{UserID: credential.UserID, Tenant: credential.Tenant}
-
-	if credential.Tenant != "" {
-		defaultTenant, _ := gridDB.GetOrCreateDefaultTenant()
-		useAllTenantWorkspaces := true
-
-		// Check if we need to filter by user workspaces
-		if credential.Tenant == defaultTenant && credential.UserID != "" {
-			dbUser, err := gridDB.GetUser(credential.UserID)
-			if err != nil {
-				return gridUser{}, &W3CError{HTTPStatus: http.StatusUnauthorized, Code: "session not created", Message: "User not found"}
-			}
-
-			if dbUser.Role != "admin" {
-				// Regular user: only assigned workspaces
-				useAllTenantWorkspaces = false
-				userWorkspaces := gridDB.GetUserWorkspaces(credential.UserID)
-				for _, ws := range userWorkspaces {
-					user.AllowedWorkspaceIDs = append(user.AllowedWorkspaceIDs, ws.ID)
-				}
-			}
-		}
-
-		// Admin users or non-default tenant: all workspaces of the tenant
-		if useAllTenantWorkspaces {
-			allWorkspaces, _ := gridDB.GetWorkspaces()
-			for _, ws := range allWorkspaces {
-				if ws.Tenant == credential.Tenant {
-					user.AllowedWorkspaceIDs = append(user.AllowedWorkspaceIDs, ws.ID)
-				}
-			}
-		}
+	allowed, err := allowedWorkspaceIDs(credential.UserID, credential.Tenant)
+	if err != nil {
+		return gridUser{}, &W3CError{HTTPStatus: http.StatusUnauthorized, Code: "session not created", Message: "User not found"}
 	}
 
-	return user, nil
+	return gridUser{UserID: credential.UserID, Tenant: credential.Tenant, AllowedWorkspaceIDs: allowed}, nil
 }
 
 // abortAutomationClaim undoes a pre-session device claim after a failed session
