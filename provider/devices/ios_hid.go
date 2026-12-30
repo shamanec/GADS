@@ -251,6 +251,19 @@ func (c *IOSHIDController) Swipe(startX, startY, endX, endY uint16, duration tim
 	})
 }
 
+// EdgeSwipe is Swipe for a drag that starts on a screen edge and is meant for
+// SpringBoard's system shell (Control Center, Notification Center) rather than the
+// app underneath - see hid.Session.EdgeDrag. edge is the screen edge the start
+// point lies on. A duration of zero or less selects DefaultHIDSwipeDuration.
+func (c *IOSHIDController) EdgeSwipe(edge hid.ScreenEdge, startX, startY, endX, endY uint16, duration time.Duration) error {
+	if duration <= 0 {
+		duration = DefaultHIDSwipeDuration
+	}
+	return c.withSession(func(session *hid.Session) error {
+		return session.EdgeDrag(edge, startX, startY, endX, endY, hidDragSteps(duration), duration)
+	})
+}
+
 // HID keyboard usages pressed as keys rather than typed as characters
 const (
 	hidKeyBackspace   byte = 0x2A // delete-backward on iOS

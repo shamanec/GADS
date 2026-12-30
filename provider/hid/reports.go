@@ -73,14 +73,35 @@ func putUint48LE(dst []byte, v uint64) {
 	dst[5] = byte(v >> 40)
 }
 
-// TouchEdgeOrigin marks a contact stream that began on a screen edge. Xcode's
-// device hub sets it — and only it — on the reports of a mirror-window drag
-// that starts at y=65535, and leaves it zero for ordinary touches in the same
-// session. Without it SpringBoard's system-shell gestures (Control Center,
-// Notification Center) do not commit, which is why an edge pull could be seen
-// starting and then snapping back. Decoded from a capture of Xcode's device hub
-// on iOS 27.
-const TouchEdgeOrigin uint16 = 0x0420
+// ScreenEdge names the screen edge an edge-origin contact stream began on. The
+// values are those of UIRectEdge.
+type ScreenEdge byte
+
+const (
+	EdgeTop    ScreenEdge = 1 << 0
+	EdgeLeft   ScreenEdge = 1 << 1
+	EdgeBottom ScreenEdge = 1 << 2
+	EdgeRight  ScreenEdge = 1 << 3
+)
+
+// touchEdgeOriginMarker is the low byte of the flags of an edge-origin contact.
+const touchEdgeOriginMarker = 0x20
+
+// TouchEdgeFlags returns the flags field of a contact stream that began on the
+// given screen edge. Without them SpringBoard's system-shell gestures (Control
+// Center, Notification Center) do not commit, which is why an edge pull could be
+// seen starting and then snapping back.
+//
+// Xcode's device hub sets 0x0420 — and only it — on the reports of a
+// mirror-window drag that starts at y=65535, and leaves the field zero for
+// ordinary touches in the same session (decoded from a capture on iOS 27). The
+// high byte, 0x04, is UIRectEdgeBottom, so it is read as the edge and the low
+// byte as the edge-origin marker. Verified on an iPhone 11: a pull from the top
+// edge sent with the bottom value does not even start, sent with the top value
+// (0x0120) it opens Control Center.
+func TouchEdgeFlags(edge ScreenEdge) uint16 {
+	return uint16(edge)<<8 | touchEdgeOriginMarker
+}
 
 // buildTouchscreenReport builds a 58-byte mainTouchscreen report (report ID
 // 0x09) at the given normalized coordinates with a fresh timestamp.
@@ -96,7 +117,7 @@ func buildTouchscreenReportTS(state byte, x, y uint16, ts uint64) []byte {
 }
 
 // buildTouchscreenFlagsReportTS is buildTouchscreenReportTS with the trailing
-// flags field set — see TouchEdgeOrigin.
+// flags field set — see TouchEdgeFlags.
 //
 // Two field positions here come from a capture of Xcode's device hub rather
 // than from the earlier reverse-engineering, which had both a byte late: the

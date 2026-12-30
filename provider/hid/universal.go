@@ -70,7 +70,7 @@ func (u *Universal) SendTouchscreen(state byte, x, y uint16, serviceID uint64) e
 }
 
 // SendTouchscreenFlags is SendTouchscreen with the report's trailing flags field
-// set — see TouchEdgeOrigin.
+// set — see TouchEdgeFlags.
 func (u *Universal) SendTouchscreenFlags(state byte, x, y uint16, serviceID uint64, flags uint16) error {
 	return u.SendReport(serviceID, buildTouchscreenFlagsReportTS(state, x, y, timestamp48(), flags))
 }

@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -526,6 +527,13 @@ func DeviceInUseWS(c *gin.Context) {
 	runDeviceInUseSession(c, udid, claims.Username, claims.SessionID)
 }
 
+// deviceObserversMessage tells the remote control UI which users are observing the
+// device. It is sent over the in-use websocket, next to the plain "ping" messages.
+type deviceObserversMessage struct {
+	Type      string   `json:"type"` // always "observers"
+	Observers []string `json:"observers"`
+}
+
 // runDeviceInUseSession holds a device for an already authenticated user for as long as
 // their in-use websocket stays open. It ends the session - and with it the UI lock - when
 // the user goes away, stays inactive for too long, or the device is lost.
@@ -599,6 +607,9 @@ func runDeviceInUseSession(c *gin.Context, udid, username, authSessionID string)
 		// device ends the session within about a second of being noticed
 		deviceCheckTicker := time.NewTicker(deviceInUseDeviceCheckInterval)
 		defer deviceCheckTicker.Stop()
+		// The users observing the device were last sent as this list - the UI is
+		// only told again when it changes
+		var lastSentObservers []string
 		for {
 			select {
 			case <-ctx.Done():
@@ -606,6 +617,7 @@ func runDeviceInUseSession(c *gin.Context, udid, username, authSessionID string)
 			case <-deviceCheckTicker.C:
 				device.Mu.RLock()
 				deviceLost := device.IsLostForControl(time.Now(), deviceInUseProviderSilenceLimit)
+				observers := device.ObserverUsernames()
 				device.Mu.RUnlock()
 
 				// The device was unplugged, went into a reset, or its provider stopped
@@ -616,6 +628,15 @@ func runDeviceInUseSession(c *gin.Context, udid, username, authSessionID string)
 					endDeviceInUseConnection(conn, deviceInUseCloseCodeDeviceLost, "device unavailable")
 					cancel()
 					return
+				}
+
+				if !slices.Equal(observers, lastSentObservers) {
+					observersMessage, _ := json.Marshal(deviceObserversMessage{Type: "observers", Observers: observers})
+					if err := wsutil.WriteServerText(conn, observersMessage); err != nil {
+						cancel()
+						return
+					}
+					lastSentObservers = observers
 				}
 			case <-ticker.C:
 				device.Mu.RLock()

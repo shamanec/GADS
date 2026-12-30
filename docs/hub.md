@@ -117,6 +117,16 @@ Android TV, Tizen, WebOS and Roku devices are reached over the network, so the p
 
 **Android emulators** are the exception - providers with `Provide Android emulators?` enabled discover and report running emulators automatically as ephemeral devices. They never appear in `Admin > Devices` (there is nothing to configure), show up in the device selection list with an emulator badge while running, and are removed within ~15 seconds after the emulator or its provider stops. See the [provider documentation](./provider.md#android-emulators) for details.
 
+### Observing devices
+
+The eye button on an Android or iOS device in the device list opens a panel on the right with the device's screen - no controls, no tabs, just what is happening on it. Observing does not take or keep the device: whoever uses the device keeps it, and their session still expires when they stop using it.
+
+- **Admins** can observe any available device.
+- **Users** can observe the devices they are using in remote control and the devices running their own automation, in their workspaces. The panel shows a message and the stream stops as soon as that is no longer the case - e.g. when the automation session ends.
+- The user controlling a device sees `Observed by <user>` on the remote control page while someone observes it.
+- Android devices are observed with the stream type they are set up for. iOS devices are always observed over MJPEG - their WebRTC stream comes from a source that serves one viewer at a time, so a second one would cut off whoever controls the device. An iOS device serves up to 4 MJPEG viewers at once.
+- Observed audio is muted.
+
 ### Appium grid
 
 Using Selenium Grid 4 is a bit of a hassle and some versions do not work properly with Appium relay nodes.  

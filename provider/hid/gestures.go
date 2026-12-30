@@ -117,33 +117,34 @@ func (s *Session) Drag(x1, y1, x2, y2 uint16, steps int, duration time.Duration)
 	return s.hid.SendTouchscreen(stateRelease, x2, y2, surfaceMainTouchscreen)
 }
 
-// EdgeDrag is Drag with every report marked TouchEdgeOrigin, for a gesture that
-// starts on a screen edge and is meant to reach SpringBoard's system shell
-// (Control Center, Notification Center) rather than the app underneath. An
-// unflagged drag from the same coordinates reaches UIKit but the system gesture
-// does not commit. Coordinates are normalized 0..65535. Must be called within an
-// open Session.
+// EdgeDrag is Drag with every report flagged as starting on the given screen
+// edge (see TouchEdgeFlags), for a gesture that is meant to reach SpringBoard's
+// system shell (Control Center, Notification Center) rather than the app
+// underneath. An unflagged drag from the same coordinates reaches UIKit but the
+// system gesture does not commit. The edge must be the one (x1,y1) lies on.
+// Coordinates are normalized 0..65535. Must be called within an open Session.
 //
 // It ends by resetting the surface's gesture state, as the device hub does after
 // every interaction. Arming a system-shell recognizer and then just lifting the
 // contact leaves it holding state, which the device shows as a stutter — in the
 // sheet as it opens, and against real finger input for seconds afterwards.
-func (s *Session) EdgeDrag(x1, y1, x2, y2 uint16, steps int, duration time.Duration) error {
+func (s *Session) EdgeDrag(edge ScreenEdge, x1, y1, x2, y2 uint16, steps int, duration time.Duration) error {
 	if steps < 1 {
 		steps = 1
 	}
+	edgeFlags := TouchEdgeFlags(edge)
 	frame := duration / time.Duration(steps)
 	for i := 0; i < steps; i++ {
 		t := float64(i) / float64(steps)
-		if err := s.hid.SendTouchscreenFlags(stateContact, lerp(x1, x2, t), lerp(y1, y2, t), surfaceMainTouchscreen, TouchEdgeOrigin); err != nil {
+		if err := s.hid.SendTouchscreenFlags(stateContact, lerp(x1, x2, t), lerp(y1, y2, t), surfaceMainTouchscreen, edgeFlags); err != nil {
 			return err
 		}
 		time.Sleep(frame)
 	}
-	if err := s.hid.SendTouchscreenFlags(stateContact, x2, y2, surfaceMainTouchscreen, TouchEdgeOrigin); err != nil {
+	if err := s.hid.SendTouchscreenFlags(stateContact, x2, y2, surfaceMainTouchscreen, edgeFlags); err != nil {
 		return err
 	}
-	if err := s.hid.SendTouchscreenFlags(stateRelease, x2, y2, surfaceMainTouchscreen, TouchEdgeOrigin); err != nil {
+	if err := s.hid.SendTouchscreenFlags(stateRelease, x2, y2, surfaceMainTouchscreen, edgeFlags); err != nil {
 		return err
 	}
 	return s.hid.ResetGestureState(surfaceMainTouchscreen)

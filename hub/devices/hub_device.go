@@ -12,7 +12,9 @@ package devices
 import (
 	"GADS/common/models"
 	"fmt"
+	"maps"
 	"net"
+	"slices"
 	"sync"
 	"time"
 )
@@ -60,6 +62,10 @@ type LocalHubDevice struct {
 	Available             bool     `json:"available" bson:"-"` // if device is currently available - not only connected, but setup completed
 	InUseWSConnection     net.Conn `json:"-" bson:"-"`         // stores the ws connection made when device is in use to send data from different sources
 	LastActionTS          int64    `json:"-" bson:"-"`         // Timestamp of when was the last time an action was performed via the UI through the proxy to the provider
+	// observersByID holds the users currently watching the device's screen through
+	// the observe endpoint, keyed by a per-stream id - one user can have several
+	// streams open, e.g. in two browser tabs
+	observersByID map[string]string
 }
 
 // All methods below assume the caller holds device.Mu.
@@ -121,6 +127,40 @@ func (d *LocalHubDevice) IsLockedByOther(user string) bool {
 		return false
 	}
 	return d.IsLocked()
+}
+
+// IsHeldBy reports whether the device is currently held by the user - in a remote
+// control session, an API lease, or an automation session started with the user's
+// credentials. A stale InUseBy left over from an ended session does not count.
+func (d *LocalHubDevice) IsHeldBy(user string) bool {
+	if user == "" || d.InUseBy != user {
+		return false
+	}
+	return d.IsLocked() || d.IsRunningAutomation
+}
+
+// AddObserver records that the user opened a stream observing the device, under the
+// given per-stream id.
+func (d *LocalHubDevice) AddObserver(observerID, user string) {
+	if d.observersByID == nil {
+		d.observersByID = make(map[string]string)
+	}
+	d.observersByID[observerID] = user
+}
+
+// RemoveObserver forgets the observing stream with the given id.
+func (d *LocalHubDevice) RemoveObserver(observerID string) {
+	delete(d.observersByID, observerID)
+}
+
+// ObserverUsernames returns the users currently observing the device, each once,
+// sorted by name.
+func (d *LocalHubDevice) ObserverUsernames() []string {
+	uniqueUsernames := make(map[string]bool, len(d.observersByID))
+	for _, user := range d.observersByID {
+		uniqueUsernames[user] = true
+	}
+	return slices.Sorted(maps.Keys(uniqueUsernames))
 }
 
 // HasUISession reports whether a UI WebSocket connection is active on the device.

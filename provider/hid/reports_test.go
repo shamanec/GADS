@@ -41,7 +41,8 @@ func TestBuildTouchscreenReport(t *testing.T) {
 // differs from an ordinary one only in bytes 53-54.
 func TestBuildTouchscreenEdgeReport(t *testing.T) {
 	plain := buildTouchscreenReportTS(stateContact, 0x1234, 0xFFFF, 0x123456789A)
-	edge := buildTouchscreenFlagsReportTS(stateContact, 0x1234, 0xFFFF, 0x123456789A, TouchEdgeOrigin)
+	// The bottom edge value is the one captured from Xcode's device hub
+	edge := buildTouchscreenFlagsReportTS(stateContact, 0x1234, 0xFFFF, 0x123456789A, TouchEdgeFlags(EdgeBottom))
 
 	if edge[53] != 0x20 || edge[54] != 0x04 {
 		t.Fatalf("edge flags = %02x %02x, want 20 04", edge[53], edge[54])
@@ -49,6 +50,24 @@ func TestBuildTouchscreenEdgeReport(t *testing.T) {
 	plain[53], plain[54] = edge[53], edge[54]
 	if !bytes.Equal(plain, edge) {
 		t.Fatalf("edge report differs outside the flags field:\n got=%x\nwant=%x", edge, plain)
+	}
+}
+
+// TestTouchEdgeFlags pins the edge in the high byte and the marker in the low one.
+func TestTouchEdgeFlags(t *testing.T) {
+	tests := []struct {
+		edge ScreenEdge
+		want uint16
+	}{
+		{EdgeTop, 0x0120},
+		{EdgeLeft, 0x0220},
+		{EdgeBottom, 0x0420},
+		{EdgeRight, 0x0820},
+	}
+	for _, test := range tests {
+		if got := TouchEdgeFlags(test.edge); got != test.want {
+			t.Fatalf("TouchEdgeFlags(%d) = %#04x, want %#04x", test.edge, got, test.want)
+		}
 	}
 }
 

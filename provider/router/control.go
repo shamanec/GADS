@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielpaulus/go-ios/ios/instruments"
@@ -251,6 +253,26 @@ func iOSAppSwitcher(dev devices.PlatformDevice) (*http.Response, error) {
 		return nil, fmt.Errorf("device `%s` is not an iOS device", dev.GetUDID())
 	}
 	return hidActionResponse(iosDev.HIDController().AppSwitcher())
+}
+
+// errControlCenterUnsupported is returned for platforms without a Control Center
+// or Quick Settings panel to open.
+var errControlCenterUnsupported = errors.New("Control Center is only available on iOS and Android devices")
+
+// openControlCenter opens Control Center on iOS and the expanded Quick Settings
+// panel, its Android counterpart, on Android.
+func openControlCenter(dev devices.PlatformDevice) error {
+	if iosDev, isIOSDevice := dev.(*devices.IOSDevice); isIOSDevice {
+		return iosDev.OpenControlCenter()
+	}
+	if dev.GetOS() == "android" {
+		cmd := exec.CommandContext(dev.GetContext(), "adb", "-s", dev.GetSerial(), "shell", "cmd", "statusbar", "expand-settings")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("`%s` failed - %w - %s", strings.Join(cmd.Args, " "), err, strings.TrimSpace(string(output)))
+		}
+		return nil
+	}
+	return errControlCenterUnsupported
 }
 
 func androidRecents(dev devices.PlatformDevice) error {

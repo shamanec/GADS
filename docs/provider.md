@@ -362,12 +362,14 @@ What goes through HID:
 - Two-finger pinch and rotation - `Ctrl` + mouse wheel (or a trackpad pinch) zooms and `Alt` + mouse wheel rotates around the pointer, the `Gestures` buttons do the same around the middle of the screen
 - Typing - printable US-ASCII text is typed key by key, anything else (or text longer than 48 characters) is put on the device clipboard and pasted, which replaces the clipboard content
 - Home, lock/unlock and the app switcher
+- Control Center - a swipe up from the bottom edge on iPhones with a Home button (told apart by their 16:9 screen), a swipe down from the top-right corner on Face ID iPhones and on every iPad. On Android devices the same button opens the expanded Quick Settings panel
 - Reading the device clipboard, without bringing any app to the foreground
 
 Limitations:
 
 - Lock and unlock are both a single press of the power button, so each of them toggles the screen
 - Changing the device orientation from the remote control is not available
+- The Control Center swipe is aimed at the device in portrait, it may miss when the device is in landscape
 
 #### Uploading files to iOS devices - optional
 

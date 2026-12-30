@@ -12,6 +12,7 @@ package router
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -110,6 +111,30 @@ func DeviceRecents(c *gin.Context) {
 	}
 
 	api.OKMessage(c, "Recent Apps/App Switcher opened")
+}
+
+// DeviceControlCenter opens Control Center on iOS, with the edge pull that matches
+// whether the device has a Home button, and the Quick Settings panel on Android.
+func DeviceControlCenter(c *gin.Context) {
+	udid := c.Param("udid")
+	platDev, ok := devices.DevManager.Get(udid)
+	if !ok {
+		api.NotFound(c, fmt.Sprintf("Device with UDID %s not found", udid))
+		return
+	}
+	platDev.GetLogger().LogInfo("appium_interact", "Opening Control Center/Quick Settings")
+
+	if err := openControlCenter(platDev); err != nil {
+		if errors.Is(err, errControlCenterUnsupported) {
+			api.BadRequest(c, err.Error())
+			return
+		}
+		platDev.GetLogger().LogErrorf("appium_interact", "Failed to open Control Center/Quick Settings - %s", err)
+		api.InternalError(c, "Failed to open Control Center")
+		return
+	}
+
+	api.OKMessage(c, "Control Center opened")
 }
 
 func DeviceGetClipboard(c *gin.Context) {

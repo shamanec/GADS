@@ -133,6 +133,7 @@ func HandleRequests(uiFiles fs.FS) *gin.Engine {
 	authGroup.POST("/change-password", auth.ChangePasswordHandler)
 	authGroup.GET("/devices/control/:udid/adb-tunnel", ADBTunnelHandler)
 	authGroup.Any("/device/:udid/*path", DeviceProxyHandler)
+	authGroup.GET("/devices/observe/:udid/*path", DeviceObserveHandler)
 	authGroup.Any("/provider/:name/*path", ProviderProxyHandler)
 	authGroup.GET("/admin/providers", GetProviders)
 	authGroup.POST("/admin/providers/add", AddProvider)

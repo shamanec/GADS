@@ -328,19 +328,21 @@ func TestTypeShiftSequence(t *testing.T) {
 }
 
 // TestEdgeDragResetsGestureState pins the tail of an edge gesture: the reports
-// carry TouchEdgeOrigin and the sequence ends with a resetGestureState for the
-// surface, which is what keeps the device from stuttering afterwards.
+// carry the flags of the edge they started on and the sequence ends with a
+// resetGestureState for the surface, which is what keeps the device from
+// stuttering afterwards.
 func TestEdgeDragResetsGestureState(t *testing.T) {
 	f := &fakeConn{}
 	s := newTestSession(f)
 
-	if err := s.EdgeDrag(0, 65535, 0, 40000, 2, 0); err != nil {
+	if err := s.EdgeDrag(EdgeTop, 57671, 0, 57671, 32767, 2, 0); err != nil {
 		t.Fatalf("EdgeDrag: %v", err)
 	}
 
+	wantFlags := TouchEdgeFlags(EdgeTop)
 	for i, r := range f.reports() {
-		if got := binary.LittleEndian.Uint16(r.report[53:]); got != TouchEdgeOrigin {
-			t.Fatalf("report %d flags = %#04x, want %#04x", i, got, TouchEdgeOrigin)
+		if got := binary.LittleEndian.Uint16(r.report[53:]); got != wantFlags {
+			t.Fatalf("report %d flags = %#04x, want %#04x", i, got, wantFlags)
 		}
 	}
 

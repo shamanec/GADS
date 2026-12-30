@@ -110,6 +110,13 @@ func AndroidStreamMJPEG(c *gin.Context) {
 			return
 		}
 
+		// The viewer went away. Writing would still succeed for a while - the tunnel
+		// buffers what nobody reads anymore - so stop on the request context instead
+		// of waiting for a write to fail
+		if c.Request.Context().Err() != nil {
+			return
+		}
+
 		// Write the boundary and content type for each frame
 		_, err = c.Writer.Write([]byte("\r\n--frame\r\nContent-Type: image/jpeg\r\n\r\n"))
 		if err != nil {

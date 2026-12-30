@@ -55,6 +55,7 @@ type IOSDevice struct {
 	GoIOSDeviceEntry   ios.DeviceEntry // go-ios library device entry for USB communication
 	GoIOSTunnel        tunnel.Tunnel   // userspace tunnel to the device RemoteXPC services
 	WdaReadyChan       chan bool       // signals WebDriverAgent is up after start
+	ProductType        string          // Apple model code from lockdown, e.g. `iPhone12,8` or `iPad13,1`
 
 	controllersMutex     sync.Mutex               // guards the lazy creation of the controllers below
 	hidController        *IOSHIDController        // CoreDevice HID remote control, created on first use
@@ -223,9 +224,10 @@ func (d *IOSDevice) getDeviceInfoAndScreenSize() error {
 		return err
 	}
 	d.HardwareModel = plistValues["HardwareModel"].(string)
+	d.ProductType = plistValues["ProductType"].(string)
 
 	if d.DBDevice.ScreenHeight == "" || d.DBDevice.ScreenWidth == "" {
-		if err := d.updateScreenSize(plistValues["ProductType"].(string)); err != nil {
+		if err := d.updateScreenSize(d.ProductType); err != nil {
 			logger.ProviderLogger.LogErrorf("ios_device_setup", "Failed to update screen dimensions for device `%s` - %s", d.GetUDID(), err)
 			d.Reset("Failed to update screen dimensions for device.")
 			return err

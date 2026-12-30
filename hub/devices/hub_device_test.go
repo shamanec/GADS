@@ -353,3 +353,90 @@ func TestIsLostForControl(t *testing.T) {
 		})
 	}
 }
+
+// --- IsHeldBy ---
+
+func TestIsHeldBy(t *testing.T) {
+	nowMS := time.Now().UnixMilli()
+	testCases := []struct {
+		name           string
+		device         *LocalHubDevice
+		user           string
+		expectedIsHeld bool
+	}{
+		{
+			name:           "remote control session of the user",
+			device:         &LocalHubDevice{InUseBy: "alice", InUseWSConnection: &fakeConn{}},
+			user:           "alice",
+			expectedIsHeld: true,
+		},
+		{
+			name:           "remote control session of another user",
+			device:         &LocalHubDevice{InUseBy: "bob", InUseWSConnection: &fakeConn{}},
+			user:           "alice",
+			expectedIsHeld: false,
+		},
+		{
+			name:           "automation session of the user",
+			device:         &LocalHubDevice{InUseBy: "alice", IsRunningAutomation: true},
+			user:           "alice",
+			expectedIsHeld: true,
+		},
+		{
+			name:           "API lease of the user",
+			device:         &LocalHubDevice{InUseBy: "alice", LockSource: LockSourceAPI, LeaseExpiresAt: nowMS + 60_000},
+			user:           "alice",
+			expectedIsHeld: true,
+		},
+		{
+			name:           "stale holder left over from an ended session",
+			device:         &LocalHubDevice{InUseBy: "alice", InUseTS: nowMS - 60_000},
+			user:           "alice",
+			expectedIsHeld: false,
+		},
+		{
+			name:           "empty user never holds a device",
+			device:         &LocalHubDevice{IsRunningAutomation: true},
+			user:           "",
+			expectedIsHeld: false,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if isHeld := testCase.device.IsHeldBy(testCase.user); isHeld != testCase.expectedIsHeld {
+				t.Errorf("IsHeldBy(%q) = %v, expected %v", testCase.user, isHeld, testCase.expectedIsHeld)
+			}
+		})
+	}
+}
+
+// --- Observers ---
+
+func TestObserverUsernames(t *testing.T) {
+	device := &LocalHubDevice{}
+	if usernames := device.ObserverUsernames(); len(usernames) != 0 {
+		t.Fatalf("expected no observers on a new device, got %v", usernames)
+	}
+
+	device.AddObserver("stream-1", "zoe")
+	device.AddObserver("stream-2", "alice")
+	// The same user observing in a second tab is listed once
+	device.AddObserver("stream-3", "zoe")
+
+	usernames := device.ObserverUsernames()
+	if len(usernames) != 2 || usernames[0] != "alice" || usernames[1] != "zoe" {
+		t.Fatalf("expected [alice zoe], got %v", usernames)
+	}
+
+	device.RemoveObserver("stream-1")
+	if usernames := device.ObserverUsernames(); len(usernames) != 2 {
+		t.Fatalf("zoe still observes in another stream, expected 2 observers, got %v", usernames)
+	}
+
+	device.RemoveObserver("stream-3")
+	device.RemoveObserver("stream-2")
+	if usernames := device.ObserverUsernames(); len(usernames) != 0 {
+		t.Fatalf("expected no observers after all streams closed, got %v", usernames)
+	}
+}
