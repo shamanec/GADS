@@ -423,7 +423,8 @@ func (d *IOSDevice) BroadcastMJPEGURL() string {
 }
 
 // mountDeveloperImage mounts the personalized Developer Disk Image that the provider
-// ships for iOS 17+ devices.
+// ships for iOS 17+ devices. If a different image is already mounted (e.g. one mounted by
+// Xcode), go-ios unmounts it first so the device always runs the DDI the provider ships.
 func (d *IOSDevice) mountDeveloperImage() error {
 	imagePath := filepath.Join(config.ProviderConfig.ProviderFolder, "ios-ddi")
 	err := imagemounter.MountImage(d.GoIOSDeviceEntry, imagePath)
@@ -439,7 +440,7 @@ func (d *IOSDevice) mountDeveloperImage() error {
 			logger.ProviderLogger.LogWarnf("ios_device_setup", "DDI mount for device `%s` ended with a rejected HangUp command, verifying the mount through the mounted images list", d.GetUDID())
 			for attempt := 1; attempt <= ddiVerifyAttempts; attempt++ {
 				time.Sleep(time.Duration(attempt*2) * time.Second)
-				verifyErr := d.verifyDDIMounted()
+				verifyErr := d.verifyDDIMounted(imagePath)
 				if verifyErr == nil {
 					return nil
 				}
@@ -455,20 +456,20 @@ func (d *IOSDevice) mountDeveloperImage() error {
 // mount that ended with a rejected HangUp command
 const ddiVerifyAttempts = 3
 
-// verifyDDIMounted returns nil when the device reports at least one mounted developer image
-func (d *IOSDevice) verifyDDIMounted() error {
+// verifyDDIMounted returns nil when the device reports the image at imagePath as mounted
+func (d *IOSDevice) verifyDDIMounted(imagePath string) error {
 	mounter, err := imagemounter.NewImageMounter(d.GoIOSDeviceEntry)
 	if err != nil {
 		return fmt.Errorf("failed to create image mounter: %w", err)
 	}
 	defer mounter.Close()
 
-	imageSignatures, err := mounter.ListImages()
+	isMounted, err := mounter.IsImageMounted(imagePath)
 	if err != nil {
-		return fmt.Errorf("failed to list mounted images: %w", err)
+		return fmt.Errorf("failed to check the mounted images: %w", err)
 	}
-	if len(imageSignatures) == 0 {
-		return fmt.Errorf("no developer images mounted on the device")
+	if !isMounted {
+		return fmt.Errorf("the provider's developer image is not mounted on the device")
 	}
 	logger.ProviderLogger.LogInfof("ios_device_setup", "DDI verified as mounted on device `%s`", d.GetUDID())
 	return nil
