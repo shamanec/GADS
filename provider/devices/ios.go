@@ -11,7 +11,6 @@ package devices
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +28,7 @@ import (
 	"GADS/common/models"
 	"GADS/provider/config"
 	"GADS/provider/devices/ios/ax"
+	"GADS/provider/hid"
 	"GADS/provider/logger"
 	"GADS/provider/providerutil"
 
@@ -1019,65 +1019,75 @@ func (d *IOSDevice) GetHardwareModel() (string, error) {
 	return d.HardwareModel, nil
 }
 
-// GetCurrentRotation returns "portrait" or "landscape" based on the interface
-// orientation of the foreground application reported by WebDriverAgent.
-//
-// Without WebDriverAgent there is nothing to read the orientation from, so the
-// device is reported as portrait.
+// GetCurrentRotation returns "portrait" or "landscape" based on the rotation of the
+// interface on the built-in display, read from CoreDevice over the tunnel. Unlike
+// the simulated device orientation, it follows what is actually shown - e.g. it is
+// portrait on the home screen even while the device is held in landscape.
 func (d *IOSDevice) GetCurrentRotation() (string, error) {
-	if !d.UsesWebDriverAgent() {
-		return "portrait", nil
-	}
-	url := fmt.Sprintf("http://localhost:%v/orientation", d.GetWDAPort())
-	client := &http.Client{Timeout: 20 * time.Second}
-
-	resp, err := client.Get(url)
+	displayRotation, err := hid.ReadDisplayRotation(d.GoIOSDeviceEntry)
 	if err != nil {
 		return "portrait", err
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "portrait", err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "portrait", fmt.Errorf("WebDriverAgent returned status %d - %s", resp.StatusCode, string(body))
-	}
-
-	var orientationResp struct {
-		Value string `json:"value"`
-	}
-	if err := json.Unmarshal(body, &orientationResp); err != nil {
-		return "portrait", err
-	}
-	if strings.EqualFold(orientationResp.Value, "landscape") {
+	if displayRotation.IsLandscape() {
 		return "landscape", nil
 	}
 	return "portrait", nil
 }
 
-// ChangeRotation changes the device rotation to "portrait" or "landscape" via
-// WebDriverAgent, which waits for the interface to reach the requested
-// orientation and reverts the pending device orientation when the foreground
-// app does not support it. A non-OK status only means the rotation was not
-// applied - the caller reads the rotation back to report the effective one.
+const (
+	// rotationSettleTimeout is how long ChangeRotation waits for the interface to
+	// finish turning after the device orientation changed
+	rotationSettleTimeout = 2 * time.Second
+	// rotationPollInterval is how often the display rotation is read while waiting
+	rotationPollInterval = 200 * time.Millisecond
+)
+
+// ChangeRotation turns the simulated device orientation to "portrait" or "landscape"
+// through CoreDevice and waits for the interface to follow. When the foreground app
+// does not support the requested orientation the interface stays as it is - the
+// device orientation is then turned back to match it, so the device is not left
+// "held" sideways (it would keep that until physically moved and rotate the next app
+// that supports it). Not turning is not an error - the caller reads the rotation back
+// to report the effective one.
 func (d *IOSDevice) ChangeRotation(rotation string) error {
-	if !d.UsesWebDriverAgent() {
-		return fmt.Errorf("changing the rotation is not supported for iOS devices that run without WebDriverAgent")
+	requestedOrientation := hid.DeviceOrientationPortrait
+	if rotation == "landscape" {
+		requestedOrientation = hid.DeviceOrientationLandscapeLeft
 	}
-	url := fmt.Sprintf("http://localhost:%v/orientation", d.GetWDAPort())
-	body := strings.NewReader(fmt.Sprintf(`{"orientation":%q}`, strings.ToUpper(rotation)))
-	client := &http.Client{Timeout: 20 * time.Second}
-
-	resp, err := client.Post(url, "application/json", body)
-	if err != nil {
-		return err
+	if _, err := hid.SetDeviceOrientation(d.GoIOSDeviceEntry, requestedOrientation); err != nil {
+		return fmt.Errorf("failed to set the device orientation: %w", err)
 	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		d.Logger.LogDebugf("ios_rotation", "WebDriverAgent did not rotate device `%s` to `%s` - the foreground app may not support this orientation", d.GetUDID(), rotation)
+	// The interface turns with an animation, so read the display rotation until it
+	// matches the request or the wait runs out
+	wantLandscape := rotation == "landscape"
+	var lastRotation hid.DisplayRotation
+	deadline := time.Now().Add(rotationSettleTimeout)
+	for {
+		displayRotation, err := hid.ReadDisplayRotation(d.GoIOSDeviceEntry)
+		if err == nil {
+			lastRotation = displayRotation
+			if displayRotation.IsLandscape() == wantLandscape {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(rotationPollInterval)
+	}
+
+	d.Logger.LogDebugf("ios_rotation", "Interface of device `%s` did not turn to `%s` - the foreground app may not support this orientation", d.GetUDID(), rotation)
+	if lastRotation == "" {
+		// The display rotation could not be read at all, so there is nothing to match the device orientation to
+		return nil
+	}
+	matchingOrientation := hid.DeviceOrientationPortrait
+	if lastRotation.IsLandscape() {
+		matchingOrientation = hid.DeviceOrientationLandscapeLeft
+	}
+	if _, err := hid.SetDeviceOrientation(d.GoIOSDeviceEntry, matchingOrientation); err != nil {
+		d.Logger.LogWarnf("ios_rotation", "Failed to turn the device orientation of `%s` back to `%s` - %s", d.GetUDID(), matchingOrientation, err)
 	}
 	return nil
 }

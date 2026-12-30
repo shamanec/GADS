@@ -284,8 +284,8 @@ func DeviceInfo(c *gin.Context) {
 	switch platDev.GetOS() {
 	case "android", "ios":
 		if platDev.GetOS() == "ios" {
-			// iOS reads its rotation from WebDriverAgent - without it, or when the read
-			// fails, the device is reported as portrait
+			// iOS reads its rotation from CoreDevice over the tunnel - when the read
+			// fails the device is reported as portrait
 			resp.CurrentRotation = "portrait"
 		}
 		if rc, rcOk := platDev.(devices.RemoteControllable); rcOk {
