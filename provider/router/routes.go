@@ -264,9 +264,10 @@ func DeviceInfo(c *gin.Context) {
 		InstalledApps:   platDev.GetInstalledAppBundleIDs(),
 	}
 
-	// Android audio is provisioned per setup run and AudioPort is only set when that
-	// succeeded. Report audio as off for this run without touching the stored config.
-	if resp.DBDevice.OS == "android" && resp.DBDevice.AudioPort == "" {
+	// Audio is provisioned per setup run and AudioPort is only set when that succeeded
+	// (and, on iOS, only for the WebRTC stream). Report audio as off for this run
+	// without touching the stored config.
+	if resp.DBDevice.AudioPort == "" {
 		resp.DBDevice.AudioStreamEnabled = false
 	}
 

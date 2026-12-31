@@ -273,7 +273,7 @@ func (d *IOSDevice) setupTunnel() error {
 func (d *IOSDevice) allocateAndForwardPorts() error {
 	// Free ports still held from a previous run: Reset is a no-op once the device is already
 	// in `init` (e.g. reset concurrently mid-setup), so ports allocated later in that run stay held
-	providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.BroadcastMJPEGPort, &d.GadsAppPort)
+	providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.BroadcastMJPEGPort, &d.GadsAppPort, &d.DBDevice.AudioPort)
 
 	// The WebDriverAgent server port exists only on a device that runs it
 	if d.UsesWebDriverAgent() {
@@ -298,6 +298,19 @@ func (d *IOSDevice) allocateAndForwardPorts() error {
 	}
 	d.BroadcastMJPEGPort = broadcastMJPEGPort
 	go d.goIosForward(d.BroadcastMJPEGPort, gadsIOSBroadcastMJPEGDevicePort)
+
+	// App audio only travels on the WebRTC stream, so it is not wired for MJPEG. AudioPort
+	// is runtime-only state: an empty port means audio is not available for this run,
+	// which never touches the audio configuration owned by the hub
+	if d.DBDevice.AudioStreamEnabled && d.DBDevice.StreamType == models.IOSWebRTCBroadcastExtensionId {
+		audioPort, err := providerutil.GetFreePort()
+		if err != nil {
+			logger.ProviderLogger.LogWarnf("ios_device_setup", "Could not allocate audio port for device `%v` - audio stream unavailable until the device is reprovisioned: %v", d.GetUDID(), err)
+		} else {
+			d.DBDevice.AudioPort = audioPort
+			go d.goIosForward(d.DBDevice.AudioPort, gadsIOSBroadcastAudioDevicePort)
+		}
+	}
 
 	// The GADS app server is used to start the broadcast and to upload files
 	gadsAppPort, err := providerutil.GetFreePort()
@@ -355,7 +368,7 @@ func (d *IOSDevice) Reset(reason string) {
 		if d.GoIOSTunnel.Address != "" {
 			d.GoIOSTunnel.Close()
 		}
-		inUse := providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.BroadcastMJPEGPort, &d.GadsAppPort, &d.TunnelPort)
+		inUse := providerutil.ReleasePorts(&d.WDAPort, &d.StreamPort, &d.BroadcastMJPEGPort, &d.GadsAppPort, &d.TunnelPort, &d.DBDevice.AudioPort)
 		logger.ProviderLogger.LogInfof("provider", "Released host ports for device `%v`, %d ports still allocated on the provider", d.GetUDID(), inUse)
 	}
 }

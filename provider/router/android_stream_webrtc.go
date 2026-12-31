@@ -117,33 +117,12 @@ func NewAndroidWebRTCSession(device *models.DBDevice, streamPort string, streamT
 	// Create audio track if enabled. AudioPort is only set when the device setup
 	// managed to provision the audio pipeline for this run.
 	if device.AudioStreamEnabled && device.AudioPort != "" {
-		logger.ProviderLogger.LogInfo("webrtc_session", "Audio track enabled, creating Opus track")
-
-		audioTrack, err := webrtc.NewTrackLocalStaticSample(
-			webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus},
-			"audio",
-			"gads-stream",
-		)
+		audioTrack, err := addOpusAudioTrack(pc, "gads-stream")
 		if err != nil {
-			logger.ProviderLogger.LogErrorf("webrtc_session", "Failed to create audio track, continuing without audio: %v", err)
+			logger.ProviderLogger.LogErrorf("webrtc_session", "Continuing without audio for device %s: %v", device.UDID, err)
 		} else {
-			audioRtpSender, err := pc.AddTrack(audioTrack)
-			if err != nil {
-				logger.ProviderLogger.LogErrorf("webrtc_session", "Failed to add audio track, continuing without audio: %v", err)
-			} else {
-				session.audioTrack = audioTrack
-
-				// Handle RTCP packets for audio track
-				go func() {
-					rtcpBuf := make([]byte, 1500)
-					for {
-						if _, _, rtcpErr := audioRtpSender.Read(rtcpBuf); rtcpErr != nil {
-							return
-						}
-					}
-				}()
-				logger.ProviderLogger.LogInfo("webrtc_session", "Audio track successfully added to peer connection")
-			}
+			session.audioTrack = audioTrack
+			logger.ProviderLogger.LogInfo("webrtc_session", "Audio track successfully added to peer connection")
 		}
 	}
 
@@ -181,7 +160,7 @@ func (s *AndroidWebRTCSession) Start() error {
 			s.audioExtractor = audioExtractor
 
 			// Start writing audio frames to track
-			go s.writeAudioToTrack()
+			go writeAudioFramesToTrack(audioExtractor, s.audioTrack, s.device.UDID)
 
 			logger.ProviderLogger.LogInfo("webrtc_session", "Audio extractor started successfully")
 		}
@@ -316,41 +295,6 @@ func (s *AndroidWebRTCSession) writeFrames() {
 			}
 		}
 	}
-}
-
-// writeAudioToTrack reads Opus frames from the audio extractor and writes them to the WebRTC track
-func (s *AndroidWebRTCSession) writeAudioToTrack() {
-	if s.audioExtractor == nil || s.audioTrack == nil {
-		return
-	}
-
-	frameCount := 0
-	// Fixed duration: 960 samples @ 48kHz = exactly 20ms per Opus frame.
-	// Using a constant ensures uniform RTP timestamps, preventing jitter on the receiver.
-	const frameDuration = 20 * time.Millisecond
-
-	logger.ProviderLogger.LogInfo("webrtc_session", "Starting audio streaming for device "+s.device.UDID)
-
-	for audioFrame := range s.audioExtractor.GetAudioChannel() {
-		frameCount++
-
-		if err := s.audioTrack.WriteSample(media.Sample{
-			Data:     audioFrame.Data,
-			Duration: frameDuration,
-		}); err != nil {
-			logger.ProviderLogger.LogErrorf("webrtc_session", "Error writing audio sample: %v", err)
-			return
-		}
-
-		if frameCount == 1 {
-			logger.ProviderLogger.LogInfof("webrtc_session", "First audio frame written to WebRTC track for device %s (size: %d bytes)", s.device.UDID, len(audioFrame.Data))
-		}
-		if frameCount%100 == 0 {
-			logger.ProviderLogger.LogDebugf("webrtc_session", "Sent audio frame #%d for device %s", frameCount, s.device.UDID)
-		}
-	}
-
-	logger.ProviderLogger.LogInfo("webrtc_session", "Audio track writing stopped")
 }
 
 // HandleOffer processes SDP offer from client

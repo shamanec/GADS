@@ -337,6 +337,8 @@ The video stream of iOS devices comes from the Broadcast Extension of the `GADS`
 - `WebRTC - Broadcast Extension` - H264 frames sent to the browser over WebRTC
 - `MJPEG` - JPEG frames, with the frame rate, JPEG quality and scaling taken from the device stream settings. The extension serves up to 4 MJPEG viewers at a time
 
+With `Audio stream` enabled for the device, the `WebRTC - Broadcast Extension` stream also carries the audio played by apps on the device, as an Opus track. The microphone is never used, and phone calls and some protected content are silent because iOS does not deliver them. The `MJPEG` stream has no audio - the setting is ignored for it. The audio needs a version of the `GADS` app with audio support.
+
 The app is not installed by GADS - it has to be on the device beforehand.
 
 - Install the `GADS` app from the App Store on your iOS devices

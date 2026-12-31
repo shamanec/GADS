@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/jj11hh/opus"
@@ -34,12 +35,16 @@ type AudioFrame struct {
 // envelope is platform-specific; the Opus path is shared.
 type PCMAudioExtractor struct {
 	device       *models.DBDevice
+	mu           sync.Mutex // guards conn, which iOS assigns from the extraction goroutine
 	conn         io.ReadWriteCloser
 	audioChannel chan AudioFrame
 	ctx          context.Context
 	cancel       context.CancelFunc
 	encoder      *opus.Encoder
 }
+
+// opusFrameSamples is the number of samples in one 20ms Opus frame at 48kHz mono.
+const opusFrameSamples = 960
 
 // newOpusEncoder builds the shared Opus encoder configuration used by every platform:
 // 48kHz mono, 64kbps, in-band FEC, fullband.
@@ -118,6 +123,8 @@ func (e *PCMAudioExtractor) GetAudioChannel() <-chan AudioFrame {
 
 // Close stops the extractor
 func (e *PCMAudioExtractor) Close() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.cancel()
 	if e.conn != nil {
 		e.conn.Close()

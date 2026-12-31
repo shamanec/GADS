@@ -31,6 +31,8 @@ const (
 	gadsIOSAppDevicePort = "7777"
 	// Device port the broadcast extension serves the raw H.264 stream on
 	gadsIOSBroadcastStreamDevicePort = "8765"
+	// Device port the broadcast extension serves app audio on, as PCM framed like the H.264 stream
+	gadsIOSBroadcastAudioDevicePort = "8766"
 	// Device port the broadcast extension serves the MJPEG stream on, at `/screen`
 	gadsIOSBroadcastMJPEGDevicePort = "7778"
 	// Process name of the broadcast extension, used to lift its memory limit

@@ -38,6 +38,8 @@ type IOSWebRTCSession struct {
 	streamTargetFPS int
 	peerConnection  *webrtc.PeerConnection
 	videoTrack      *webrtc.TrackLocalStaticSample
+	audioTrack      *webrtc.TrackLocalStaticSample
+	audioExtractor  *PCMAudioExtractor
 	tcpConn         net.Conn
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -105,6 +107,17 @@ func NewIOSWebRTCSession(device *models.DBDevice, streamPort string, streamTarge
 		}
 	}()
 
+	// AudioPort is only set when the device setup forwarded the broadcast extension's
+	// audio port for this run, which it does only for this stream type
+	if device.AudioStreamEnabled && device.AudioPort != "" {
+		audioTrack, err := addOpusAudioTrack(pc, "gads-ios-stream")
+		if err != nil {
+			logger.ProviderLogger.LogErrorf("stream_webrtc", "Continuing without audio for device %s: %v", device.UDID, err)
+		} else {
+			session.audioTrack = audioTrack
+		}
+	}
+
 	logger.ProviderLogger.LogInfof("stream_webrtc", "Created iOS WebRTC session for device %s", device.UDID)
 
 	return session, nil
@@ -125,6 +138,17 @@ func (s *IOSWebRTCSession) Start() error {
 
 	// Start reading and processing frames
 	go s.readAndStreamFrames()
+
+	// Audio is best effort, the video keeps streaming without it
+	if s.audioTrack != nil {
+		audioExtractor, err := NewPCMAudioExtractorIOS(s.device)
+		if err != nil {
+			logger.ProviderLogger.LogErrorf("stream_webrtc", "Failed to create audio extractor for device %s: %v", s.device.UDID, err)
+		} else {
+			s.audioExtractor = audioExtractor
+			go writeAudioFramesToTrack(audioExtractor, s.audioTrack, s.device.UDID)
+		}
+	}
 
 	return nil
 }
@@ -299,6 +323,10 @@ func (s *IOSWebRTCSession) OnConnectionStateChange(handler func(webrtc.PeerConne
 // Close cleans up all resources
 func (s *IOSWebRTCSession) Close() {
 	s.cancel()
+
+	if s.audioExtractor != nil {
+		s.audioExtractor.Close()
+	}
 
 	if s.tcpConn != nil {
 		s.tcpConn.Close()
