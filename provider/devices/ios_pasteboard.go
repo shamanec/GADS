@@ -14,10 +14,12 @@ import (
 	"sync"
 
 	"github.com/danielpaulus/go-ios/ios"
-	"github.com/danielpaulus/go-ios/ios/pasteboard"
+
+	"GADS/common/models"
+	"GADS/provider/pasteboard"
 )
 
-// pasteboardService is the subset of *pasteboard.Connection used here, extracted
+// pasteboardService is the subset of *pasteboard.Client used here, extracted
 // so the controller can be tested without a device on the other end.
 type pasteboardService interface {
 	SetText(text string) error
@@ -40,13 +42,20 @@ type IOSPasteboardController struct {
 }
 
 // NewIOSPasteboardController creates a controller for the given go-ios device entry.
-// The connection is opened lazily, so this never touches the device.
-func NewIOSPasteboardController(device ios.DeviceEntry) *IOSPasteboardController {
-	return &IOSPasteboardController{device: device, dial: dialPasteboard}
-}
-
-func dialPasteboard(device ios.DeviceEntry) (pasteboardService, error) {
-	return pasteboard.New(device)
+// The connection is opened lazily, so this never touches the device. The protocol
+// diagnostics of the pasteboard client (frame layouts, never contents) go to
+// deviceLogger, which may be nil.
+func NewIOSPasteboardController(device ios.DeviceEntry, deviceLogger models.CustomLogger) *IOSPasteboardController {
+	dial := func(device ios.DeviceEntry) (pasteboardService, error) {
+		var logf pasteboard.Logf
+		if deviceLogger != nil {
+			logf = func(format string, args ...any) {
+				deviceLogger.LogInfof("ios_pasteboard", format, args...)
+			}
+		}
+		return pasteboard.New(device, logf)
+	}
+	return &IOSPasteboardController{device: device, dial: dial}
 }
 
 // Close tears down the connection. Safe to call multiple times.

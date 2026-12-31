@@ -71,7 +71,7 @@ func (d *IOSDevice) PasteboardController() *IOSPasteboardController {
 // The caller holds controllersMutex.
 func (d *IOSDevice) pasteboardControllerLocked() *IOSPasteboardController {
 	if d.pasteboardController == nil {
-		d.pasteboardController = NewIOSPasteboardController(d.GoIOSDeviceEntry)
+		d.pasteboardController = NewIOSPasteboardController(d.GoIOSDeviceEntry, d.GetLogger())
 	}
 	return d.pasteboardController
 }

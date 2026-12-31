@@ -73,9 +73,6 @@ func writeAudioFramesToTrack(audioExtractor *PCMAudioExtractor, audioTrack *webr
 		if frameCount == 1 {
 			logger.ProviderLogger.LogInfof("webrtc_session", "First audio frame written to WebRTC track for device %s (size: %d bytes)", udid, len(audioFrame.Data))
 		}
-		if frameCount%100 == 0 {
-			logger.ProviderLogger.LogDebugf("webrtc_session", "Sent audio frame #%d for device %s", frameCount, udid)
-		}
 	}
 
 	logger.ProviderLogger.LogInfof("webrtc_session", "Audio track writing stopped for device %s", udid)

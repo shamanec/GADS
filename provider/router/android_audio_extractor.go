@@ -119,9 +119,6 @@ func (e *PCMAudioExtractor) extractAudioFrames() {
 
 			select {
 			case e.audioChannel <- audioFrame:
-				if frameCount%100 == 0 {
-					logger.ProviderLogger.LogDebugf("stream_webrtc", "Processed audio frame #%d for device %s", frameCount, e.device.UDID)
-				}
 			case <-e.ctx.Done():
 				return
 			default:
