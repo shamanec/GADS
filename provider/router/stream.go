@@ -167,6 +167,10 @@ func openBroadcastMJPEGStream(ctx context.Context, udid string) (*broadcastMJPEG
 		return nil, http.StatusBadRequest, fmt.Errorf("device `%s` is not an iOS device", udid)
 	}
 
+	if err := iosDev.EnsureBroadcastStreaming(); err != nil {
+		return nil, http.StatusServiceUnavailable, err
+	}
+
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, iosDev.BroadcastMJPEGURL(), nil)
 	if err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("failed to create the MJPEG stream request - %w", err)

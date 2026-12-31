@@ -20,17 +20,44 @@ import (
 )
 
 // serveBroadcastMJPEG registers an iOS device whose broadcast MJPEG port is served by
-// handler, and removes it again when the test ends.
+// handler, and removes it again when the test ends. Its H.264 port answers with a
+// byte, so the broadcast counts as running and is not restarted.
 func serveBroadcastMJPEG(t *testing.T, udid string, handler http.HandlerFunc) {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	_, port, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
+	_, mjpegPort, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
 	if err != nil {
 		t.Fatalf("could not read the test server port - %s", err)
 	}
-	devices.DevManager.Set(udid, &devices.IOSDevice{BroadcastMJPEGPort: port})
+	devices.DevManager.Set(udid, &devices.IOSDevice{BroadcastMJPEGPort: mjpegPort, StreamPort: serveRunningH264Stream(t)})
 	t.Cleanup(func() { devices.DevManager.Delete(udid) })
+}
+
+// serveRunningH264Stream stands in for the H.264 port of a running broadcast: it
+// sends one byte to every connection. It returns the port.
+func serveRunningH264Stream(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("could not listen for the H.264 stream - %s", err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			conn.Write([]byte{0})
+			conn.Close()
+		}
+	}()
+	_, h264Port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatalf("could not read the H.264 stream port - %s", err)
+	}
+	return h264Port
 }
 
 func TestOpenBroadcastMJPEGStreamReadsTheFrames(t *testing.T) {

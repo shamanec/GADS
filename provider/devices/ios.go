@@ -50,7 +50,7 @@ type IOSDevice struct {
 	StreamPort         string          // host port for the broadcast H.264 stream (device port 8765)
 	BroadcastMJPEGPort string          // host port for the broadcast MJPEG stream (device port 7778)
 	GadsAppPort        string          // host port for the GADS app HTTP server (device port 7777)
-	gadsAppMutex       sync.Mutex      // serializes file uploads through the GADS app, each one opens and closes the app
+	gadsAppMutex       sync.Mutex      // serializes file uploads and broadcast restarts through the GADS app, each one opens and closes the app
 	TunnelPort         string          // host port reserved for the go-ios userspace tunnel
 	GoIOSDeviceEntry   ios.DeviceEntry // go-ios library device entry for USB communication
 	GoIOSTunnel        tunnel.Tunnel   // userspace tunnel to the device RemoteXPC services

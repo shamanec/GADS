@@ -373,6 +373,15 @@ func IOSBroadcastWebRTCSocket(c *gin.Context) {
 	}
 	defer session.Close()
 
+	// iOS stops the broadcast when the device locks - start it again if it is not running
+	if iosDev, isIOSDevice := platDev.(*devices.IOSDevice); isIOSDevice {
+		if err := iosDev.EnsureBroadcastStreaming(); err != nil {
+			logger.ProviderLogger.LogErrorf("ios_webrtc", "Broadcast is not available for device `%s` - %s", udid, err)
+			wsutil.WriteServerText(conn, []byte(`{"type":"error","message":"The device broadcast is not running and could not be restarted"}`))
+			return
+		}
+	}
+
 	// Start streaming pipeline
 	if err := session.Start(); err != nil {
 		logger.ProviderLogger.LogErrorf("ios_webrtc", "Failed to start streaming pipeline for device `%s` - %s", udid, err)

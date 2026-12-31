@@ -82,14 +82,51 @@ func (d *IOSDevice) setupBroadcastStream() error {
 		logger.ProviderLogger.LogInfof("ios_device_setup", "Broadcast started on device `%s`", d.GetUDID())
 	}
 
+	if err := d.finishBroadcastSetup(); err != nil {
+		return err
+	}
+	logger.ProviderLogger.LogInfof("ios_device_setup", "Broadcast setup complete on device `%s`", d.GetUDID())
+	return nil
+}
+
+// EnsureBroadcastStreaming makes sure the broadcast extension is streaming before a
+// client connects to one of its streams. iOS stops the broadcast when the device
+// locks, while the device stays provisioned - in that case the broadcast is started
+// again. A running broadcast is left alone, so this costs only a quick check.
+func (d *IOSDevice) EnsureBroadcastStreaming() error {
+	if d.isBroadcastStreaming(2 * time.Second) {
+		return nil
+	}
+
+	// Restarts open and close the GADS app, serialize them with each other and with
+	// file uploads. Callers that waited here re-check, the broadcast is most likely
+	// running by now - starting it again would tap the sheet's stop button.
+	d.gadsAppMutex.Lock()
+	defer d.gadsAppMutex.Unlock()
+	if d.isBroadcastStreaming(2 * time.Second) {
+		return nil
+	}
+
+	logger.ProviderLogger.LogWarnf("ios_broadcast", "Broadcast is not running on device `%s`, starting it again", d.GetUDID())
+	if err := d.startBroadcast(); err != nil {
+		return fmt.Errorf("failed to restart the broadcast: %w", err)
+	}
+	if err := d.finishBroadcastSetup(); err != nil {
+		return err
+	}
+	logger.ProviderLogger.LogInfof("ios_broadcast", "Broadcast restarted on device `%s`", d.GetUDID())
+	return nil
+}
+
+// finishBroadcastSetup confirms a started broadcast delivers frames and lifts the
+// extension's memory limit, which applies to each new extension process.
+func (d *IOSDevice) finishBroadcastSetup() error {
 	// The app reporting the broadcast as started is not enough - make sure
 	// frames actually reach the provider
 	if err := d.waitForBroadcastStream(); err != nil {
 		return fmt.Errorf("broadcast is not streaming: %w", err)
 	}
-
 	d.disableBroadcastExtensionMemoryLimit()
-	logger.ProviderLogger.LogInfof("ios_device_setup", "Broadcast setup complete on device `%s`", d.GetUDID())
 	return nil
 }
 
